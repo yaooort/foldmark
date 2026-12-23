@@ -2,6 +2,9 @@ import { DurableObject } from 'cloudflare:workers'
 import {
   access,
   invitation,
+  googleEnabled,
+  sign,
+  workspace,
   fingerprint,
   configured,
   fail,
@@ -41,13 +44,8 @@ export default {
       if (request.method !== 'GET' || request.headers.has('Upgrade')) {
         if (request.headers.get('Origin') !== url.origin) return fail('来源不符', 403)
       }
-      if (env.ADMIN_HASH && pathOf(request) === 'access' && request.method === 'POST')
-        return await access(request, env)
-      if (
-        env.GOOGLE_CLIENT_ID &&
-        env.GOOGLE_CLIENT_SECRET &&
-        ['google/login', 'google/callback'].includes(pathOf(request))
-      )
+      if (pathOf(request) === 'access' && request.method === 'POST') return await access(request, env)
+      if (googleEnabled(env) && ['google/login', 'google/callback'].includes(pathOf(request)))
         return await oauth(request, env, url)
       if (env.OAUTH_ID && env.OAUTH_SECRET && ['login', 'callback'].includes(pathOf(request)))
         return await oauth(request, env, url)
@@ -56,8 +54,9 @@ export default {
       if (pathOf(request) === 'session')
         return json({
           mode: 'cloud',
-          codes: !!env.ADMIN_HASH,
-          google: !!env.GOOGLE_CLIENT_ID && !!env.GOOGLE_CLIENT_SECRET,
+          codes: true,
+          inviteOnly: true,
+          google: googleEnabled(env),
           oauth: !!env.OAUTH_ID && !!env.OAUTH_SECRET,
           user: user ? { ...user, owner: user.uid === env.OWNER_ID } : null,
           github: archiveEnabled(env),
@@ -66,7 +65,7 @@ export default {
       const headers = new Headers(request.headers)
       headers.delete('Cookie')
       headers.set('X-Client', encodeURIComponent(JSON.stringify(user)))
-      const room = env.WORKSPACE.get(env.WORKSPACE.idFromName('main'))
+      const room = workspace(env)
       return await room.fetch(new Request(request, { headers }))
     } catch {
       return fail('服务暂时不可用，请重试', 503)
@@ -85,6 +84,21 @@ export class Workspace extends DurableObject<Env> {
       'CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE, epoch TEXT, data TEXT)',
     )
     this.sql.exec('CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)')
+    this.sql.exec(
+      'CREATE TABLE IF NOT EXISTS invitations(uid TEXT PRIMARY KEY, login TEXT, exp INTEGER, claimed INTEGER DEFAULT 0)',
+    )
+  }
+  // RPC only, after the Worker has verified the signed invitation. Concurrent claims cannot both win.
+  async redeem(uid: string) {
+    return (
+      this.sql
+        .exec(
+          'UPDATE invitations SET claimed=1 WHERE uid=? AND claimed=0 AND exp>? RETURNING uid',
+          uid,
+          Date.now(),
+        )
+        .toArray().length === 1
+    )
   }
   private get(k: string) {
     return this.sql.exec<{ v: string }>('SELECT v FROM meta WHERE k=?', k).toArray()[0]?.v || ''
@@ -159,27 +173,56 @@ export class Workspace extends DurableObject<Env> {
     const post = req.method === 'POST'
     if (Number(req.headers.get('Content-Length')) > 8_000_000) return fail('更新过大', 413)
     const body = post ? await req.json<any>() : {}
-    let m = this.member(id)
-    if (path === 'register' && post && !m) {
+    if (path === 'register' && post) {
       if (typeof body.pub !== 'string' || body.pub.length > 1024) return fail('无效公钥')
       if ((await fingerprint(body.pub)) !== id) return fail('设备指纹不匹配')
+    }
+    let m = this.member(id)
+    if (path === 'register' && post && !m) {
       if (
         this.sql.exec<{ n: number }>('SELECT COUNT(*) n FROM devices WHERE uid=?', user.uid).one().n >=
         10
       )
         return fail('设备过多，请联系管理员')
-      this.sql.exec(
-        "INSERT OR IGNORE INTO devices VALUES(?,?,?,?,'pending','')",
-        id,
-        user.uid,
-        user.login,
-        body.pub,
-      )
+      // A valid session alone can never add another device or re-enroll after revocation.
+      const registered = this.ctx.storage.transactionSync(() => {
+        if (
+          !owner &&
+          !this.sql
+            .exec(
+              'DELETE FROM invitations WHERE uid=? AND claimed=1 AND exp>? RETURNING uid',
+              user.uid,
+              Date.now(),
+            )
+            .toArray().length
+        )
+          return false
+        this.sql.exec(
+          "INSERT INTO devices VALUES(?,?,?,?,'pending','')",
+          id,
+          user.uid,
+          user.login,
+          body.pub,
+        )
+        return true
+      })
+      if (!registered) return fail('此设备需要新的管理员邀请', 403)
       m = this.member(id)
     }
     if (!m || m.uid !== user.uid) return fail('身份与设备不符', 403)
     const epoch = this.get('epoch')
-    if (path === 'register' && post) return json({ epoch, role: m.role, wrapped: m.wrapped })
+    if (path === 'register' && post) {
+      if (
+        owner &&
+        m.role === 'owner' &&
+        archiveEnabled(this.env) &&
+        this.sql
+          .exec('SELECT 1 FROM changes WHERE seq>? LIMIT 1', Number(this.get('archivedSeq')) || 0)
+          .toArray().length
+      )
+        await this.schedule()
+      return json({ epoch, role: m.role, wrapped: m.wrapped })
+    }
     if (
       path === 'init' &&
       post &&
@@ -206,11 +249,32 @@ export class Workspace extends DurableObject<Env> {
     if ((post ? body.epoch : url.searchParams.get('epoch')) !== epoch)
       return fail('工作空间密钥已更换，请刷新', 409)
     const admin = owner && m.role === 'owner'
-    if (path === 'invite' && post && admin && this.env.ADMIN_HASH)
-      return invitation(this.env, body.login)
+    if (path === 'invite' && post && admin) {
+      const ticket = invitation(body.login)
+      if (ticket instanceof Response) return ticket
+      this.sql.exec('DELETE FROM invitations WHERE exp<=?', Date.now())
+      this.sql.exec(
+        'INSERT INTO invitations(uid,login,exp) VALUES(?,?,?)',
+        ticket.uid,
+        ticket.login,
+        ticket.exp,
+      )
+      return json({ code: await sign(this.env, ticket, 'invite') })
+    }
+    if (path === 'cancel-invite' && post && admin) {
+      const cancelled = this.sql
+        .exec('DELETE FROM invitations WHERE uid=? RETURNING uid', body.uid)
+        .toArray()
+      return cancelled.length ? json({ ok: true }) : fail('邀请已使用，请刷新设备列表', 409)
+    }
     if (path === 'status')
       return json({
         members: admin ? this.sql.exec('SELECT id,uid,login,pub,role FROM devices').toArray() : [],
+        invitations: admin
+          ? this.sql
+              .exec('SELECT uid,login,exp FROM invitations WHERE exp>? ORDER BY exp', Date.now())
+              .toArray()
+          : [],
         archived: this.get('archivedAt'),
         error: this.get('archiveError'),
         github: archiveEnabled(this.env),

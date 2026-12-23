@@ -570,6 +570,7 @@ onUnmounted(() => {
     <img src="/mark.svg" width="42" alt="叠页" /><strong>{{ fatal || '正在打开工作空间…' }}</strong>
     <template v-if="fatal">
       <button class="button primary" @click="boot">重试连接</button>
+      <button v-if="session.user" class="button" @click="needsLogin = true">重新登录</button>
       <a href="/?local=1">打开本机工作空间</a>
     </template>
   </div>

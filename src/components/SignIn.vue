@@ -44,11 +44,11 @@ async function login() {
           {{
             invitation
               ? '接受邀请后，请联系管理员核对这台设备。'
-              : '登录你的私人知识库，继续上次的写作。'
+              : '此空间仅限邀请加入。成员请使用管理员发来的专属邀请链接。'
           }}
         </p>
-        <a v-if="session.google" href="/api/google/login" class="entry-link google"
-          ><b>G</b>使用 Google 登录</a
+        <a v-if="session.google && !invitation" href="/api/google/login" class="entry-link google"
+          ><b>G</b>管理员使用 Google 登录</a
         >
         <form v-if="session.codes" @submit.prevent="login">
           <label for="access-code">{{ invitation ? '团队邀请码' : '登录码' }}</label>
@@ -76,13 +76,13 @@ async function login() {
             <LoaderCircle v-if="busy" class="spin" /><ArrowRight v-else />
           </button>
         </form>
-        <a v-if="session.oauth" href="/api/login" class="entry-link"
-          >使用 GitHub 登录<ArrowRight :size="17"
+        <a v-if="session.oauth && !invitation" href="/api/login" class="entry-link"
+          >管理员使用 GitHub 登录<ArrowRight :size="17"
         /></a>
-        <div class="split">或</div>
-        <a class="entry-link" href="/?local=1"><Laptop :size="18" />打开本机工作空间</a>
         <div v-if="help" class="entry-help">
-          首次登录请使用部署时保存的管理员登录码。团队成员请向管理员索取邀请链接。选择本机工作空间时，文档仅保存在此浏览器。
+          邀请链接 24
+          小时内有效，仅可使用一次。新设备须由管理员核对指纹并授权。本机空间只使用此浏览器的存储。
+          <a class="entry-link" href="/?local=1"><Laptop :size="18" />打开本机工作空间</a>
         </div>
       </div>
       <div class="foot">
@@ -123,7 +123,6 @@ async function login() {
 .foot,
 .foot span,
 .pass,
-.split,
 .entry-link {
   display: flex;
   align-items: center;
@@ -225,19 +224,6 @@ async function login() {
 .entry-link:hover {
   background: #f1f4f2;
 }
-.split {
-  color: #8c9693;
-  font-size: 12px;
-  gap: 15px;
-  margin: 24px 0;
-}
-.split:before,
-.split:after {
-  height: 1px;
-  content: '';
-  background: #e1e4e1;
-  flex: 1;
-}
 .foot,
 .foot button {
   font-size: 13px;
@@ -314,9 +300,6 @@ async function login() {
   }
   .pass input {
     font-size: 16px;
-  }
-  .split {
-    margin: 19px 0;
   }
   .foot {
     width: min(100%, 368px);

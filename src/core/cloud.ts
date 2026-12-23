@@ -21,6 +21,7 @@ export interface Member {
 }
 export interface Status {
   members: Member[]
+  invitations: { uid: string; login: string; exp: number }[]
   archived: string
   error: string
   github: boolean

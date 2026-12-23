@@ -45,10 +45,10 @@ function html(message = '') {
  <h2>使用 Google 登录</h2>
  <p>在 <a target="_blank" rel="noreferrer" href="https://console.cloud.google.com/auth/clients">Google Auth Platform ↗</a> 选择项目，创建 Web 应用客户端。将下方地址添加到获授权的重定向 URI。</p>
  <code>${site}/api/google/callback</code>
- <p>若 Google 应用处于测试状态，请将使用者加入测试用户。管理员 Gmail 留空时，使用部署时的管理员登录码进行首次授权。</p>
+ <p>Google 登录仅限绑定的管理员 Gmail。团队成员使用管理员签发的一次性邀请。</p>
  <input required name="id" placeholder="客户端 ID，以 .apps.googleusercontent.com 结尾">
  <input required type="password" autocomplete="off" name="secret" placeholder="客户端密钥">
- <input name="email" type="email" placeholder="可选，绑定管理员本人 Gmail">
+ <input required name="email" type="email" placeholder="管理员本人 Gmail">
  <button>保存 Google 登录配置</button>
  </form></html>`
 }
@@ -68,7 +68,8 @@ let busy = false
 const server = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8')
   res.setHeader('Cache-Control', 'no-store')
-  res.setHeader('Referrer-Policy', 'no-referrer')
+  // Keep Origin on this form's same-origin POST. Never send a referrer to external links.
+  res.setHeader('Referrer-Policy', 'same-origin')
   res.setHeader(
     'Content-Security-Policy',
     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -114,13 +115,13 @@ const server = createServer(async (req, res) => {
     if (
       !/^[a-z0-9_-]+\.apps\.googleusercontent\.com$/i.test(id) ||
       secret.length < 12 ||
-      (email && !/^[^@\s]+@gmail\.com$/.test(email))
+      !/^[^@\s]+@gmail\.com$/.test(email)
     )
       return res.end(html('请核对 Google 客户端信息，管理员邮箱仅支持 Gmail。'))
     await update({
       GOOGLE_CLIENT_ID: id,
       GOOGLE_CLIENT_SECRET: secret,
-      GOOGLE_OWNER_EMAIL: email || 'disabled',
+      GOOGLE_OWNER_EMAIL: email,
     })
     console.log('Google login configured')
     res.end(html('Google 凭据已保存。刷新站点登录页即可测试。'))

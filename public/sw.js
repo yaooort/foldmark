@@ -1,4 +1,4 @@
-const cacheName = 'foldmark-shell-v1'
+const cacheName = 'foldmark-shell-v2'
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
@@ -9,6 +9,7 @@ self.addEventListener('install', (event) => {
       const assets = [...html.matchAll(/(?:href|src)="(\/assets\/[^"]+|\/mark.svg)"/g)].map((m) => m[1])
       await cache.addAll(assets)
       await cache.put('/', page)
+      await self.skipWaiting()
     })(),
   )
 })
@@ -34,6 +35,17 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     (async () => {
       const cache = await caches.open(cacheName)
+      if (url.pathname === '/') {
+        try {
+          const page = await fetch('/', { cache: 'no-store' })
+          if (page.ok) {
+            await cache.put('/', page.clone())
+            return page
+          }
+        } catch {
+          // The previously installed shell can open the local copy offline.
+        }
+      }
       const hit = await cache.match(url.pathname)
       if (hit) return hit
       const res = await fetch(event.request)

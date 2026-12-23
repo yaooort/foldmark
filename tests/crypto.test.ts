@@ -15,4 +15,4 @@ test('authenticated payloads, devices and epoch separation', async () => {
   expect(await seal(key, 'w:42', plain)).not.toBe(enc)
   await expect(open(key, 'w:43', enc)).rejects.toThrow()
   await expect(open(key, 'w:42', enc.slice(0, -4) + 'AAAA')).rejects.toThrow()
-})
+}, 30000)

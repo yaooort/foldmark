@@ -30,6 +30,12 @@ const nickname = ref(''),
 async function invite() {
   const { code } = await cloud.value!.post<{ code: string }>('invite', { login: nickname.value })
   inviteURL.value = url + '#join-' + code
+  await reload()
+}
+async function cancelInvite(uid: string) {
+  await cloud.value!.post('cancel-invite', { uid })
+  inviteURL.value = ''
+  await reload()
 }
 async function run(action: () => Promise<unknown>) {
   error.value = ''
@@ -79,6 +85,12 @@ async function approve() {
   await reload()
 }
 async function logout() {
+  if (
+    cloud.value &&
+    !cloud.value.user.owner &&
+    !confirm('退出后需要管理员重新邀请和授权。确认退出登录？')
+  )
+    return
   await props.space.sync()
   const res = await fetch('/api/logout', { method: 'POST' })
   if (!res.ok) throw Error('无法退出登录')
@@ -135,7 +147,7 @@ async function logout() {
       </div>
       <template v-if="cloud.role === 'owner'">
         <h3>邀请成员</h3>
-        <p>新设备需要核对指纹并授权。成员可以访问整个工作空间。</p>
+        <p>仅限邀请加入。每个链接限一台设备，核对指纹并授权后，成员可以访问整个工作空间。</p>
         <template v-if="session.codes">
           <div class="copyline">
             <input
@@ -143,13 +155,13 @@ async function logout() {
               placeholder="成员昵称"
               maxlength="24"
               @input="inviteURL = ''"
-              @keydown.enter="run(invite)"
+              @keydown.enter="!busy && run(invite)"
             /><button class="button" :disabled="busy || !nickname.trim()" @click="run(invite)">
               生成邀请链接
             </button>
           </div>
           <template v-if="inviteURL">
-            <p>链接 24 小时内有效。请仅发给该成员，登录到期后可用原昵称重新邀请。</p>
+            <p>链接 24 小时内有效，仅可使用一次。请私下发给该成员。</p>
             <div class="copyline">
               <input readonly :value="inviteURL" /><button
                 class="button"
@@ -160,9 +172,12 @@ async function logout() {
             </div>
           </template>
         </template>
-        <div v-if="session.oauth" class="copyline">
-          <input readonly :value="url" /><button class="button" @click="run(() => copy(url))">
-            <Check v-if="copied" /><Clipboard v-else />复制
+        <div v-for="ticket of status?.invitations" :key="ticket.uid" class="member">
+          <Users />{{ ticket.login }}
+          <small>{{ new Date(ticket.exp).toLocaleString() }} 到期</small>
+          <span class="spacer" />
+          <button class="button danger" :disabled="busy" @click="run(() => cancelInvite(ticket.uid))">
+            取消邀请
           </button>
         </div>
         <div class="line">

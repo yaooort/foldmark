@@ -1,5 +1,7 @@
+import type { Workspace } from './index'
+
 export interface Env {
-  WORKSPACE: DurableObjectNamespace
+  WORKSPACE: DurableObjectNamespace<Workspace>
   ASSETS: Fetcher
   ADMIN_HASH?: string
   OWNER_ID?: string
@@ -12,6 +14,13 @@ export interface Env {
   DATA_REPO?: string
   REPO_TOKEN?: string
 }
+export const googleEnabled = (e: Env) =>
+  !!(
+    e.GOOGLE_CLIENT_ID &&
+    e.GOOGLE_CLIENT_SECRET &&
+    /^[^@\s]+@gmail\.com$/i.test(e.GOOGLE_OWNER_EMAIL || '')
+  )
+export const workspace = (e: Env) => e.WORKSPACE.get(e.WORKSPACE.idFromName('main'))
 export interface Identity {
   uid: string
   login: string
@@ -20,9 +29,7 @@ export interface Identity {
 export const configured = (e: Env) =>
   !!(
     e.OWNER_ID &&
-    ((e.OAUTH_ID && e.OAUTH_SECRET) ||
-      (e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET) ||
-      /^[a-f0-9]{64}$/.test(e.ADMIN_HASH || '')) &&
+    ((e.OAUTH_ID && e.OAUTH_SECRET) || googleEnabled(e) || /^[a-f0-9]{64}$/.test(e.ADMIN_HASH || '')) &&
     (e.SESSION_SECRET?.length ?? 0) >= 32
   )
 export const json = (data: unknown, status = 200) =>
@@ -54,8 +61,8 @@ export async function sign(env: Env, user: Identity, purpose: 'session' | 'invit
 }
 async function verify(token: string, env: Env, purpose: 'session' | 'invite'): Promise<Identity | null> {
   try {
-    const [data, sig] = token.split('.')
-    if (!data || !sig) return null
+    const [data, sig, extra] = token.split('.')
+    if (!data || !sig || extra !== undefined) return null
     const valid = await crypto.subtle.verify(
       'HMAC',
       await hmac(env),
@@ -78,15 +85,13 @@ export async function fingerprint(value: string) {
   return Array.from(new Uint8Array(bytes), (x) => x.toString(16).padStart(2, '0')).join('')
 }
 // A login code is a separate authentication factor, never a document key.
-// Reissuing a ticket to the same name still requires the device's private key.
-export async function invitation(e: Env, value: unknown) {
+// Each invitation grants a new identity for exactly one device, even for identical names.
+export function invitation(value: unknown) {
   if (typeof value !== 'string') return fail('需要成员昵称')
   const login = value.normalize('NFC').trim()
   if (!/^[\p{L}\p{N} _.-]{1,24}$/u.test(login) || login === '管理员')
     return fail('昵称请用 1 至 24 个常用文字或数字')
-  const uid = 'guest-' + (await fingerprint(login))
-  const code = await sign(e, { uid, login, exp: Date.now() + 86400000 }, 'invite')
-  return json({ code })
+  return { uid: 'guest-' + crypto.randomUUID(), login, exp: Date.now() + 86400000 }
 }
 export async function access(req: Request, e: Env) {
   if (Number(req.headers.get('content-length')) > 4096) return fail('登录码过长')
@@ -97,7 +102,8 @@ export async function access(req: Request, e: Env) {
     (await fingerprint(code)) === e.ADMIN_HASH
       ? { uid: e.OWNER_ID!, login: '管理员' }
       : await verify(code, e, 'invite')
-  if (!user) return fail('登录码无效，或邀请已过期', 403)
+  if (!user || (user.uid !== e.OWNER_ID && !(await workspace(e).redeem(user.uid))))
+    return fail('登录码无效，或邀请已使用、取消或过期', 403)
   const token = await sign(e, { ...user, exp })
   return new Response(JSON.stringify({ ok: true }), {
     headers: {
@@ -176,11 +182,13 @@ export async function oauth(r: Request, e: Env, url: URL) {
       return fail('需要已验证的 Google 邮箱', 403)
     login = user.email.toLowerCase()
     const admin = login.endsWith('@gmail.com') && e.GOOGLE_OWNER_EMAIL?.trim().toLowerCase() === login
-    uid = admin ? e.OWNER_ID! : 'google-' + user.sub
+    if (!admin) return fail('仅限管理员使用 Google 登录。成员请使用邀请链接。', 403)
+    uid = e.OWNER_ID!
   } else {
     const user = await who.json<{ id: number; login: string }>()
     uid = String(user.id)
     login = user.login
+    if (uid !== e.OWNER_ID) return fail('仅限管理员使用 GitHub 登录。成员请使用邀请链接。', 403)
   }
   const session = await sign(e, { uid, login, exp: Date.now() + 86400000 * 7 })
   headers.append('Set-Cookie', buildCookie('__Host-fm', session, 604800))
