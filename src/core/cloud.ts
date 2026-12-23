@@ -1,0 +1,147 @@
+import { device, getOrCreate, pref, setPref } from './storage'
+import { newDevice, newKey, wrap, unwrap, seal, open, importKey } from './crypto'
+import { uuid, Book, seed } from './book'
+import * as Y from 'yjs'
+import { strFromU8 } from 'fflate'
+import { unpack } from './transfer'
+
+export interface Account {
+  uid: string
+  login: string
+  owner: boolean
+  exp: number
+}
+export type Role = 'pending' | 'viewer' | 'editor' | 'owner'
+export interface Member {
+  id: string
+  uid: string
+  login: string
+  pub: string
+  role: Role
+}
+export interface Status {
+  members: Member[]
+  archived: string
+  error: string
+  github: boolean
+}
+type Enrollment = { epoch: string; role: Role; wrapped: string }
+export interface Session {
+  google?: boolean
+  codes?: boolean
+  oauth?: boolean
+  mode: 'local' | 'cloud'
+  user?: Account
+  github?: boolean
+}
+export interface Packet {
+  id: string
+  data: string
+  seq: number
+}
+export async function api<T>(path: string, body?: unknown, deviceId = ''): Promise<T> {
+  const res = await fetch('/api/' + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'X-Device': deviceId, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+    cache: 'no-store',
+    signal: AbortSignal.timeout(30000),
+  })
+  if (!res.headers.get('content-type')?.includes('json')) {
+    if (path === 'session' && import.meta.env.DEV) return { mode: 'local' } as T
+    throw Error('协作服务暂不可用')
+  }
+  const data = await res.json()
+  if (!res.ok) throw Error(data.error || '操作失败')
+  return data as T
+}
+
+export class Cloud {
+  key!: CryptoKey
+  epoch = ''
+  role: Role = 'pending'
+  online = true
+  constructor(
+    readonly user: Account,
+    readonly dev: Awaited<ReturnType<typeof device>>,
+  ) {}
+  static async register(user: Account, offline = false) {
+    const key = 'member:' + user.uid
+    const dev = await getOrCreate('device:' + user.uid, newDevice)
+    const c = new Cloud(user, dev)
+    const info: Enrollment = offline ? await pref(key) : await api('register', { pub: dev.pub }, dev.id)
+    if (!info) throw Error('请先联网完成设备授权')
+    if (!offline) await setPref(key, info)
+    c.role = info.role
+    c.epoch = info.epoch
+    c.online = !offline
+    if (info.wrapped) c.key = await unwrap(info.wrapped, dev.secret)
+    return c
+  }
+  async init() {
+    const epoch = uuid(),
+      key = await newKey(),
+      b = new Book()
+    seed(b)
+    b.settings.set('name', '团队工作空间')
+    const snapshot = await seal(key, 'log:' + epoch, Y.encodeStateAsUpdate(b.doc))
+    b.destroy()
+    await api('init', { epoch, snapshot, wrapped: await wrap(key, this.dev.pub) }, this.dev.id)
+  }
+  status() {
+    return api<Status>('status?epoch=' + this.epoch, undefined, this.dev.id)
+  }
+  post<T>(path: string, body: object) {
+    return api<T>(path, { ...body, epoch: this.epoch }, this.dev.id)
+  }
+  changes(since: number) {
+    return api<{ entries: Packet[]; more: boolean }>(
+      'changes?epoch=' + this.epoch + '&since=' + since,
+      undefined,
+      this.dev.id,
+    )
+  }
+  async approve(m: Member, role: 'editor' | 'viewer') {
+    await this.post('approve', { id: m.id, role, wrapped: await wrap(this.key, m.pub, m.id) })
+  }
+  async revoke(id: string, members: Member[], doc: Y.Doc, cursor: number) {
+    if (members.find((m) => m.id === id)?.role === 'pending') {
+      await this.post('revoke', { id })
+      return
+    }
+    const key = await newKey(),
+      next = uuid(),
+      keys: Record<string, string> = {}
+    for (const m of members)
+      if (m.id !== id && m.role !== 'pending') keys[m.id] = await wrap(key, m.pub, m.id)
+    const snapshot = await seal(key, 'log:' + next, Y.encodeStateAsUpdate(doc))
+    if (snapshot.length > 7_000_000)
+      throw Error('更换密钥的快照超出单个批次容量，请先导出并拆分工作空间')
+    await this.post('revoke', { id, next, keys, cursor, snapshot })
+  }
+}
+
+// A GitHub Download ZIP can be decrypted offline. Never submit a recovery key to the Worker.
+export async function recoverArchive(file: File, code: string) {
+  const [epoch, secret] = code.trim().split('.')
+  if (!epoch || !secret) throw Error('恢复码格式不正确')
+  const key = await importKey(secret)
+  const files = unpack(new Uint8Array(await file.arrayBuffer()))
+  const entries: Packet[] = []
+  for (const [path, raw] of files) {
+    if (!path.endsWith('.enc') || !path.includes('/' + epoch + '/')) continue
+    const pack = JSON.parse(strFromU8(raw))
+    if (pack.v === 1) entries.push(...pack.entries)
+  }
+  if (!entries.length) throw Error('此备份中没有与恢复码匹配的版本')
+  const recovered = new Book()
+  let last = 0
+  for (const packet of entries.sort((a, b) => a.seq - b.seq)) {
+    if (packet.seq === last) continue
+    if (last && packet.seq !== last + 1) throw Error('备份不完整，请重新下载')
+    Y.applyUpdate(recovered.doc, await open(key, 'log:' + epoch, packet.data))
+    last = packet.seq
+  }
+  if (!recovered.pages.size) throw Error('没有可恢复的文档')
+  return recovered
+}

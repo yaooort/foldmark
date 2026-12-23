@@ -1,0 +1,60 @@
+{
+  "name": "foldmark",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "A local-first encrypted Markdown workspace for small teams",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "check": "vue-tsc --noEmit && tsc -p tsconfig.worker.json",
+    "build": "npm run check && vite build",
+    "test": "vitest run --dir tests",
+    "preview": "wrangler dev --local",
+    "deploy": "npm run build && wrangler deploy",
+    "connect": "node --use-env-proxy scripts/connect.mjs",
+    "init:team": "node scripts/init.mjs",
+    "format": "prettier --write src worker scripts tests public/sw.js vite.config.ts"
+  },
+  "dependencies": {
+    "@lucide/vue": "^1.96.0",
+    "@tiptap/core": "^3.35.3",
+    "@tiptap/extension-collaboration": "^3.35.3",
+    "@tiptap/extension-collaboration-caret": "^3.35.3",
+    "@tiptap/extension-drag-handle-vue-3": "^3.35.3",
+    "@tiptap/extension-image": "^3.35.3",
+    "@tiptap/extension-list": "^3.35.3",
+    "@tiptap/extension-table": "^3.35.3",
+    "@tiptap/extensions": "^3.35.3",
+    "@tiptap/markdown": "^3.35.3",
+    "@tiptap/pm": "^3.35.3",
+    "@tiptap/starter-kit": "^3.35.3",
+    "@tiptap/vue-3": "^3.35.3",
+    "@tiptap/y-tiptap": "^3.3.3",
+    "fflate": "^0.8.4",
+    "idb": "^8.0.4",
+    "papaparse": "^5.5.3",
+    "vue": "^3.5.48",
+    "y-protocols": "^1.0.7",
+    "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4",
+    "@types/node": "^22.18.0",
+    "@types/papaparse": "^5.3.16",
+    "@vitejs/plugin-vue": "^6",
+    "esbuild": "^0.28.2",
+    "fake-indexeddb": "^6",
+    "jsdom": "^26",
+    "miniflare": "^5.20261217.1",
+    "prettier": "^3.10.3",
+    "typescript": "~5.9.3",
+    "vite": "^7",
+    "vitest": "^4",
+    "vue-tsc": "^3.2.0",
+    "wrangler": "^4"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}
