@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto'
 import { webcrypto } from 'node:crypto'
 import { test, expect, vi, afterEach } from 'vitest'
 import { Workspace } from '../src/core/sync'
+import { startupSession } from '../src/core/cloud'
 import { records } from '../src/core/storage'
 import { newKey } from '../src/core/crypto'
 import { Book, seed } from '../src/core/book'
@@ -72,4 +73,11 @@ test('interrupted cloud writes remain queued and resend identical ciphertext', a
   Y.applyUpdate(doc.doc, await open(key, 'log:demo', changes[1].data))
   expect(doc.get('start').title).toBe('断网重试')
   expect(doc.markdown('start')).toContain('本地加密')
+})
+
+test('a failed team login check never silently switches to a personal notebook', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(Error('unreachable')))
+  await expect(startupSession(true, false)).rejects.toThrow('无法连接团队空间')
+  await expect(startupSession(true, true)).rejects.toThrow('无法连接团队空间')
+  expect((await startupSession(false, false)).session.mode).toBe('local')
 })

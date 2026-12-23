@@ -46,7 +46,7 @@ import Cover from './components/Cover.vue'
 import Sharing from './components/Sharing.vue'
 import SignIn from './components/SignIn.vue'
 import { Workspace } from './core/sync'
-import { api, Cloud, recoverArchive, type Session } from './core/cloud'
+import { startupSession, Cloud, recoverArchive, type Session } from './core/cloud'
 import { importNotion, exportZip, download } from './core/transfer'
 import { pref, setPref } from './core/storage'
 import { type Page } from './core/book'
@@ -207,6 +207,10 @@ function notify(text: string) {
 }
 function close() {
   if (busy.value) return
+  if (modal.value === 'share' && waiting.value) {
+    location.replace('/?local=1')
+    return
+  }
   if (
     modal.value === 'source' &&
     source.value !== original.value &&
@@ -487,27 +491,21 @@ function onPop() {
 }
 let snapshotTimer = 0
 async function boot() {
+  fatal.value = ''
   try {
     if (!window.isSecureContext) throw Error('加密功能需要 HTTPS 或 localhost 访问')
     let cloud: Cloud | undefined
     const params = new URLSearchParams(location.search)
     const team = !params.has('local')
-    try {
-      session.value = await api<Session>('session')
-    } catch {
-      const cached = await pref('user')
-      if (team && !invitation && cached && cached.exp > Date.now()) {
-        session.value = { mode: 'cloud', user: cached }
-        cloud = await Cloud.register(cached, true)
-      }
-    }
+    const startup = await startupSession(team, !!invitation)
+    session.value = startup.session
     const user = session.value.user
     if (team && session.value.mode === 'cloud' && (!user || invitation)) {
       needsLogin.value = true
       return
     }
-    if (team && user && !cloud) {
-      const c = await Cloud.register(user)
+    if (team && user) {
+      const c = await Cloud.register(user, startup.offline)
       if (c.role === 'pending') {
         waiting.value = c
       } else {
@@ -570,7 +568,10 @@ onUnmounted(() => {
   <SignIn v-if="needsLogin" :session="session" :invitation="invitation" />
   <div class="boot" v-else-if="fatal || !space">
     <img src="/mark.svg" width="42" alt="叠页" /><strong>{{ fatal || '正在打开工作空间…' }}</strong>
-    <a v-if="fatal" href="/?local=1">返回本机工作空间</a>
+    <template v-if="fatal">
+      <button class="button primary" @click="boot">重试连接</button>
+      <a href="/?local=1">打开本机工作空间</a>
+    </template>
   </div>
   <div v-else class="shell" :class="{ collapsed: !side, wide }" @pointerdown="menu = ''">
     <div v-if="small && side" class="side-overlay" @click="side = false" />

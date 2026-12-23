@@ -56,6 +56,28 @@ export async function api<T>(path: string, body?: unknown, deviceId = ''): Promi
   return data as T
 }
 
+// A network failure must not accidentally direct team edits to a personal notebook.
+export async function startupSession(
+  team: boolean,
+  hasInvitation: boolean,
+): Promise<{ session: Session; offline: boolean }> {
+  try {
+    const session = await api<Session>('session')
+    if (session.mode !== 'local' && session.mode !== 'cloud') throw Error('工作空间类型未知')
+    return { session, offline: false }
+  } catch {
+    if (!team) return { session: { mode: 'local' }, offline: true }
+    const cached = await pref('user')
+    if (!hasInvitation && cached?.exp > Date.now()) {
+      const enrollment: Enrollment | undefined = await pref('member:' + cached.uid)
+      if (enrollment?.wrapped && enrollment.role !== 'pending') {
+        return { session: { mode: 'cloud', user: cached }, offline: true }
+      }
+    }
+    throw Error('暂时无法连接团队空间，请检查网络后重试。')
+  }
+}
+
 export class Cloud {
   key!: CryptoKey
   epoch = ''
