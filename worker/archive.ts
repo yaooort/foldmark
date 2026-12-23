@@ -1,6 +1,9 @@
 import type { Env } from './auth'
 
 export interface Packet {
+  page?: string
+  version?: string
+  backup?: string | null
   seq: number
   id: string
   data: string
@@ -32,7 +35,7 @@ export async function archive(env: Env, entries: Packet[]) {
     '-' +
     last.id +
     '.enc'
-  const content = JSON.stringify({ v: 1, entries })
+  const content = JSON.stringify({ v: first.page ? 2 : 1, entries })
   const result = await fetch(path, {
     method: 'PUT',
     headers: { ...headers, 'Content-Type': 'application/json' },

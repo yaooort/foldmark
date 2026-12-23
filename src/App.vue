@@ -18,6 +18,7 @@ import {
   Settings2,
   History,
   Image,
+  ImagePlus,
   SmilePlus,
   Download,
   Code2,
@@ -45,13 +46,15 @@ import TreeItem from './components/TreeItem.vue'
 import Cover from './components/Cover.vue'
 import Sharing from './components/Sharing.vue'
 import SignIn from './components/SignIn.vue'
-import { Workspace } from './core/sync'
+import type { Workspace } from './core/sync'
+import { openWorkspace, TeamSpace } from './core/team'
 import { startupSession, Cloud, recoverArchive, type Session } from './core/cloud'
 import { importNotion, exportZip, download } from './core/transfer'
 import { pref, setPref } from './core/storage'
 import { type Page } from './core/book'
+import { draggingFiles } from './core/attachments'
 
-const space = shallowRef<Workspace>(),
+const space = shallowRef<Workspace | TeamSpace>(),
   waiting = shallowRef<Cloud>()
 const needsLogin = ref(false)
 const invitation = location.hash.startsWith('#join-') ? location.hash.slice(6) : ''
@@ -96,7 +99,20 @@ const version = ref(-1),
   name = ref('')
 const w = () => space.value!
 const book = () => w().book
-const editable = computed(() => !!space.value?.canWrite)
+const canEdit = (id: string) => !!space.value?.canEdit(id)
+const editable = computed(() => canEdit(active.value))
+const canCreate = computed(() => !!space.value?.canWrite)
+const canManage = computed(() => !space.value?.cloud || space.value.cloud.role === 'owner')
+const shareTeam = ref(false)
+const migrated = ref(false)
+async function recoverySaved() {
+  await setPref('recovery-notice:' + w().epoch, true)
+  migrated.value = false
+}
+function openSharing(team = false) {
+  shareTeam.value = team
+  show('share')
+}
 const titleOf = (p?: Page) => p?.title || '未命名'
 const buttons = [
   '👋',
@@ -163,7 +179,7 @@ const crumbs = computed(() => {
 const starred = computed(() => live.value.filter((p) => favorites.value.has(p.id)))
 const workspaceName = computed(() => {
   void revision.value
-  return space.value?.book.settings.get('name') || '我的工作空间'
+  return space.value?.book.settings.get('name') || (space.value?.cloud ? '团队工作空间' : '我的工作空间')
 })
 const stateText = computed(() => {
   const s = space.value
@@ -173,7 +189,7 @@ const stateText = computed(() => {
   if (!s.cloud) return '已保存到本机'
   if (!s.connected.value) return '离线 · 本机保存'
   if (s.pending.value) return '等待同步'
-  return s.canWrite ? '已同步' : '只读'
+  return page.value && !editable.value ? '只读' : '已同步'
 })
 const outline = computed(() => {
   void bodyRevision.value
@@ -282,7 +298,7 @@ function snapshot() {
 function navigate(id: string, remember = true) {
   const entry = live.value.find((p) => p.id === id)
   if (!entry) {
-    notify('页面不存在或已移到回收站')
+    notify('页面不存在、已移到回收站或你没有查看权限')
     return
   }
   if (active.value !== id) snapshot()
@@ -300,7 +316,7 @@ function navigate(id: string, remember = true) {
   if (scroller.value) scroller.value.scrollTop = 0
 }
 function add(parent = '') {
-  if (!editable.value) return
+  if (!canCreate.value || (parent && !canEdit(parent))) return
   const id = book().create({ parent, title: '', body: '' })
   if (parent) expanded.value.add(parent)
   navigate(id)
@@ -318,7 +334,7 @@ function favorite(id: string) {
   menu.value = ''
 }
 function move(id: string, parent: string, before = '') {
-  if (!editable.value) return
+  if (!canEdit(id)) return
   book().move(id, parent, before)
   if (parent) expanded.value.add(parent)
   void setPref(prefKey('expanded'), [...expanded.value])
@@ -336,19 +352,10 @@ const actions = {
   move,
 }
 function duplicate(id: string) {
-  const { title, cover, icon, parent } = book().get(id)!
-  navigate(
-    book().create({
-      title: (title || '未命名') + ' 副本',
-      cover,
-      icon,
-      parent,
-      body: book().markdown(id),
-    }),
-  )
+  if (canCreate.value && canEdit(id)) navigate(book().duplicate(id))
 }
 function remove(id: string) {
-  if (!editable.value) return
+  if (!canEdit(id)) return
   book().update(id, { deleted: true })
   menu.value = ''
   if (!page.value) {
@@ -358,7 +365,8 @@ function remove(id: string) {
   notify('页面已移到回收站')
 }
 function undoDelete(p: Page) {
-  for (const parent of book().parentChain(p.id)) book().update(parent.id, { deleted: false })
+  for (const parent of book().parentChain(p.id))
+    if (canEdit(parent.id)) book().update(parent.id, { deleted: false })
   navigate(p.id)
 }
 function titleEnter(event: KeyboardEvent) {
@@ -367,21 +375,25 @@ function titleEnter(event: KeyboardEvent) {
   editor.value?.focus()
 }
 function rename(text: string) {
+  if (!editable.value) return
   book().update(active.value, { title: text.slice(0, 200) })
 }
 function setIcon(icon: string) {
+  if (!editable.value) return
   book().update(active.value, { icon })
   close()
 }
 function setCover(cover: string) {
+  if (!editable.value) return
   book().update(active.value, { cover })
   close()
 }
 function settings() {
-  if (editable.value) book().settings.set('name', name.value.trim() || '我的工作空间')
+  if (canManage.value) book().settings.set('name', name.value.trim() || '我的工作空间')
   close()
 }
 function saveSource() {
+  if (!editable.value) return
   if (original.value !== book().markdown(active.value)) {
     issue.value = '原文已被其他人修改，请先复制你的改动，重新打开源码再合并。'
     return
@@ -394,6 +406,7 @@ function saveSource() {
   close()
 }
 function recoverVersion() {
+  if (!editable.value) return
   if (!historyList.value[version.value] || !confirm('用该版本替换当前正文？')) return
   snapshot()
   book().setBody(active.value, historyList.value[version.value].body)
@@ -409,14 +422,36 @@ async function copyLink(id: string) {
     await navigator.clipboard.writeText(
       location.origin + location.pathname + (w().cloud ? '?cloud=1' : '?local=1') + '#page-' + id,
     )
-    notify(w().cloud ? '已复制链接，仅已授权成员可查看' : '本机页面链接已复制，仅当前浏览器可访问')
+    notify(w().cloud ? '已复制链接，仅此页面的获准成员可查看' : '本机页面链接已复制，仅当前浏览器可访问')
   } catch {
     notify('浏览器未授权剪贴板')
   }
   menu.value = ''
 }
+const dropping = ref(false)
+function fileOver(e: DragEvent) {
+  if (!draggingFiles(e)) return
+  e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = editable.value && page.value ? 'copy' : 'none'
+  dropping.value = true
+}
+function fileLeave(e: DragEvent) {
+  const target = e.currentTarget as HTMLElement
+  if (!(e.relatedTarget instanceof Node) || !target.contains(e.relatedTarget)) dropping.value = false
+}
+function fileDrop(e: DragEvent) {
+  dropping.value = false
+  if (!draggingFiles(e)) return
+  e.preventDefault()
+  e.stopPropagation()
+  if (!page.value || !editable.value) {
+    notify('请在可编辑的页面插入图片或附件')
+    return
+  }
+  editor.value?.dropFiles(e)
+}
 async function importFile(file?: File) {
-  if (!file || !editable.value || busy.value) return
+  if (!file || !canCreate.value || busy.value) return
   busy.value = true
   issue.value = ''
   dragOver.value = false
@@ -513,10 +548,11 @@ async function boot() {
         await setPref('user', user)
       }
     }
-    space.value = await Workspace.start(cloud)
-    const s = space.value
-    s.book.pages.observeDeep(() => revision.value++)
-    s.book.settings.observe(() => revision.value++)
+    const s = (space.value = await openWorkspace(cloud))
+    if (s instanceof TeamSpace && s.cloud.role === 'owner') {
+      migrated.value = !(await pref('recovery-notice:' + s.epoch))
+    }
+    s.book.observe(() => revision.value++)
     s.book.doc.on('update', () => bodyRevision.value++)
     s.awareness.on('change', () => {
       peers.value = [...s.awareness.getStates().entries()]
@@ -532,7 +568,22 @@ async function boot() {
       (id) => visibleIds.value.has(id),
     )
     if (first) navigate(first, false)
-    if (team && !cloud && session.value.mode === 'cloud') show('share')
+    if (s.cloud && location.hash.startsWith('#page-') && !visibleIds.value.has(location.hash.slice(6)))
+      notify('此页面不存在或你没有查看权限')
+    if (s instanceof TeamSpace)
+      watch(s.catalogRevision, () => {
+        if (active.value && !s.role(active.value) && !s.cloud.user.owner) {
+          menu.value = ''
+          modal.value = ''
+          source.value = ''
+          original.value = ''
+          historyList.value = []
+          active.value = ''
+          notify('此页面的访问权限已变更')
+        }
+        if (!active.value && roots.value[0] && !modal.value) navigate(roots.value[0].id)
+      })
+    if (team && !cloud && session.value.mode === 'cloud') openSharing(true)
     if (!location.hash && first) history.replaceState(null, '', '#page-' + first)
     snapshotTimer = window.setInterval(snapshot, 120000)
   } catch (e) {
@@ -585,7 +636,7 @@ onUnmounted(() => {
           ><ChevronDown :size="14" />
         </button>
         <button class="icon hide-side" title="收起侧栏" @click="side = false"><ChevronsLeft /></button>
-        <button class="icon" title="新建页面" v-if="editable" @click="add()"><FilePlus2 /></button>
+        <button class="icon" title="新建页面" v-if="canCreate" @click="add()"><FilePlus2 /></button>
       </div>
       <div class="navigation">
         <button @click="show('search')"><Search />搜索<kbd>⌘ K</kbd></button>
@@ -604,7 +655,7 @@ onUnmounted(() => {
         </template>
         <div class="category">
           {{ space.cloud ? '团队页面' : '我的页面'
-          }}<button title="添加页面" v-if="editable" class="icon" @click="add()"><Plus /></button>
+          }}<button title="添加页面" v-if="canCreate" class="icon" @click="add()"><Plus /></button>
         </div>
         <TreeItem
           v-for="p in roots"
@@ -615,19 +666,27 @@ onUnmounted(() => {
           :active="active"
           :depth="0"
           :actions="actions"
-          :can-write="editable"
+          :can-write="canEdit"
+          :can-create="canCreate"
         />
-        <button class="addpage" v-if="editable" @click="add()"><Plus />新建页面</button>
+        <button class="addpage" v-if="canCreate" @click="add()"><Plus />新建页面</button>
       </div>
       <div class="navigation bottom-nav">
-        <button v-if="editable" @click="show('import')"><FolderInput />导入文档</button>
+        <button v-if="canCreate" @click="show('import')"><FolderInput />导入文档</button>
         <button @click="show('trash')"><Trash2 />回收站</button>
       </div>
-      <button class="vault" @click="show('share')">
+      <button class="vault" @click="openSharing(true)">
         <LockKeyhole :size="16" />{{ space.cloud ? '端到端加密' : '本机加密存储' }}<ChevronRight />
       </button>
     </aside>
-    <main>
+    <main @dragover.capture="fileOver" @dragleave.capture="fileLeave" @drop.capture="fileDrop">
+      <div class="page-drop" v-if="dropping" role="status">
+        <span
+          ><ImagePlus />{{
+            page && editable ? '松开鼠标，插入图片或附件' : '请切换到可编辑的页面'
+          }}</span
+        >
+      </div>
       <header>
         <button class="icon" title="切换侧栏" @click="side = !side"><PanelLeft /></button>
         <nav v-if="page">
@@ -656,7 +715,17 @@ onUnmounted(() => {
           />
           {{ stateText }}
         </button>
-        <button class="share" @click="show('share')"><Share2 />共享</button>
+        <button
+          v-if="page && editable"
+          class="insert-image"
+          title="插入图片，也可以直接拖入或粘贴截图"
+          aria-label="插入图片"
+          @mousedown.prevent
+          @click="editor?.pickFiles()"
+        >
+          <ImagePlus /><span>插入图片</span>
+        </button>
+        <button class="share" @click="openSharing()"><Share2 />共享</button>
         <button
           class="icon"
           v-if="page"
@@ -670,6 +739,9 @@ onUnmounted(() => {
         </button>
       </header>
       <div class="scroll" ref="scroller" @scroll="menu = ''">
+        <button v-if="migrated" class="backup-reminder" @click="openSharing(true)">
+          <LockKeyhole :size="15" />已启用逐页加密，请保存新版恢复码 <ArrowRight :size="15" />
+        </button>
         <template v-if="page">
           <div class="hero" v-if="page.cover">
             <Cover :theme="page.cover" />
@@ -677,7 +749,10 @@ onUnmounted(() => {
               更换封面
             </button>
           </div>
-          <article :class="{ covered: !!page.cover }" :key="page.id">
+          <article
+            :class="{ covered: !!page.cover }"
+            :key="page.id + ':' + book().forPage(page.id).doc.clientID"
+          >
             <button
               v-if="page.icon"
               class="emoji"
@@ -717,7 +792,7 @@ onUnmounted(() => {
                 <span v-if="d.icon">{{ d.icon }}</span><FileText v-else /><span>{{ titleOf(d) }}</span>
               </button>
             </div>
-            <button v-if="page.id === 'start' && editable" class="notion-cta" @click="show('import')">
+            <button v-if="page.id === 'start' && canCreate" class="notion-cta" @click="show('import')">
               <span class="notion">N</span>从 Notion 导入<ArrowRight />
             </button>
           </article>
@@ -744,8 +819,9 @@ onUnmounted(() => {
         </template>
         <div v-else class="boot">
           <BookOpen :size="38" />
-          <h2>这里还没有页面</h2>
-          <button class="button primary" v-if="editable" @click="add()">新建页面</button
+          <h2>{{ space.cloud && !canManage ? '暂时没有与你共享的页面' : '这里还没有页面' }}</h2>
+          <p v-if="space.cloud && !canManage">请联系管理员为你开放具体页面。</p>
+          <button class="button primary" v-if="canCreate" @click="add()">新建页面</button
           ><button class="button" @click="show('trash')">查看回收站</button>
         </div>
       </div>
@@ -763,9 +839,9 @@ onUnmounted(() => {
           <Star />{{ favorites.has(menuId) ? '取消收藏' : '添加到收藏' }}
         </button>
         <button @click="copyLink(menuId)"><Link2 />复制页面链接</button>
-        <button v-if="editable" @click="duplicate(menuId)"><Copy />创建副本</button>
-        <button v-if="editable" @click="show('move')"><FolderInput />移动到…</button>
-        <button v-if="editable && book().get(menuId)?.parent" @click="move(menuId, '')">
+        <button v-if="canCreate && canEdit(menuId)" @click="duplicate(menuId)"><Copy />创建副本</button>
+        <button v-if="canEdit(menuId)" @click="show('move')"><FolderInput />移动到…</button>
+        <button v-if="canEdit(menuId) && book().get(menuId)?.parent" @click="move(menuId, '')">
           <ArrowRightToLine />移至顶层
         </button>
         <hr />
@@ -801,13 +877,15 @@ onUnmounted(() => {
         </button>
         <hr />
         <button @click="exportAll"><Download />导出全部 Markdown</button>
-        <button v-if="editable" class="danger" @click="remove(menuId)"><Trash2 />移到回收站</button>
+        <button v-if="canEdit(menuId)" class="danger" @click="remove(menuId)">
+          <Trash2 />移到回收站
+        </button>
       </template>
       <template v-if="menu === 'workspace'">
         <small>叠页 · Foldmark</small>
         <button @click="show('settings')"><Settings2 />工作空间设置</button>
         <a v-if="space.cloud" href="/?local=1"><HardDrive />返回本机空间</a>
-        <button @click="show('share')">
+        <button @click="openSharing(true)">
           <Share2 />{{ space.cloud ? '团队与设备' : '连接团队空间' }}
         </button>
         <button @click="exportAll"><Download />导出全部文档</button>
@@ -932,7 +1010,7 @@ onUnmounted(() => {
           <template v-else>
             <button
               class="result"
-              :disabled="!editable"
+              :disabled="!canEdit(p.id)"
               v-for="p in pages.filter((p) => p.deleted)"
               :key="p.id"
               @click="undoDelete(p)"
@@ -948,7 +1026,7 @@ onUnmounted(() => {
             >工作空间名称<input
               v-model="name"
               class="text-field"
-              :readonly="!editable"
+              :readonly="!canManage"
               maxlength="48"
               @keydown.enter="settings"
           /></label>
@@ -960,7 +1038,7 @@ onUnmounted(() => {
           </button>
           <p>本地文档密钥由当前浏览器保管。请使用个人浏览器账户，并定期导出。</p>
           <div class="pair">
-            <button class="button" @click="show('share')"><LockKeyhole />共享与隐私</button
+            <button class="button" @click="openSharing(true)"><LockKeyhole />共享与隐私</button
             ><button class="button primary end" @click="settings">完成</button>
           </div>
         </template>
@@ -1079,6 +1157,10 @@ onUnmounted(() => {
           :space="space"
           :session="session"
           :waiting="waiting"
+          :page-id="active"
+          :current-page="page"
+          :team-tab="shareTeam"
+          @backup="recoverySaved"
           @message="notify"
           @close="close"
         />

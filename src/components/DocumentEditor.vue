@@ -33,14 +33,17 @@ import {
   Check,
   X,
 } from '@lucide/vue'
-import { extensions, imageType } from '../core/book'
+import { extensions } from '../core/book'
+import { acceptedImages, readAttachments } from '../core/attachments'
 import { download } from '../core/transfer'
 import type { Workspace } from '../core/sync'
+import { TeamSpace } from '../core/team'
 
-const props = defineProps<{ space: Workspace; id: string; name: string }>()
+const props = defineProps<{ space: Workspace | TeamSpace; id: string; name: string }>()
 const emit = defineEmits<{ navigate: [id: string]; message: [text: string]; child: []; change: [] }>()
 const { space, id } = props
-const book = space.book
+const book = space.book.forPage(id)
+const editable = computed(() => space.canEdit(id))
 const file = ref<HTMLInputElement>()
 const popup = ref<HTMLElement>()
 const visible = ref(false),
@@ -69,7 +72,11 @@ const commands = [
   ['子页面', 'page', FilePlus2],
 ] as const
 const shown = computed(() =>
-  commands.filter((c) => c[0].includes(query.value) || c[1].includes(query.value.toLowerCase())),
+  commands.filter(
+    (c) =>
+      (c[1] !== 'page' || space.canWrite) &&
+      (c[0].includes(query.value) || c[1].includes(query.value.toLowerCase())),
+  ),
 )
 const close = () => {
   visible.value = false
@@ -113,11 +120,7 @@ function choose(action: string) {
       break
     case 'file':
     case 'image':
-      if (file.value) {
-        file.value.accept =
-          action === 'image' ? 'image/png,image/jpeg,image/gif,image/webp,image/avif' : ''
-        file.value.click()
-      }
+      pickFiles(action === 'image')
       break
     case 'page':
       emit('child')
@@ -126,32 +129,49 @@ function choose(action: string) {
       chain.setParagraph().run()
   }
 }
-async function insert(f: File) {
-  if (!space.canWrite || !f) return
-  if (f.size > 4 * 1024 * 1024) {
-    emit('message', '单个附件最大 4 MB')
-    return
+function pickFiles(images = true) {
+  if (!file.value || !editable.value) return
+  file.value.accept = images ? acceptedImages : ''
+  file.value.click()
+}
+async function insert(files: File[], position?: number | 'end') {
+  if (!editable.value || !files.length) return
+  try {
+    const attachments = await readAttachments(files)
+    const e = editor.value
+    if (!e || e.isDestroyed || !editable.value) return
+    if (position === 'end') e.commands.focus('end')
+    else if (typeof position === 'number')
+      e.commands.setTextSelection(Math.min(position, e.state.doc.content.size))
+    book.doc.transact(() => {
+      const refs: string[] = []
+      const contents = attachments.map(({ name, bytes, image }) => {
+        const src = book.addFile(name, bytes)
+        refs.push(src)
+        return image
+          ? { type: 'image', attrs: { src, alt: name } }
+          : { type: 'text', text: '📎 ' + name, marks: [{ type: 'link', attrs: { href: src } }] }
+      })
+      if (!e.chain().focus().insertContent(contents).run()) {
+        for (const ref of refs) book.files.delete(ref.slice(7))
+        throw Error('当前位置无法插入，请在正文段落中重试')
+      }
+    })
+  } catch (err) {
+    emit('message', err instanceof Error ? err.message : '文件读取失败，请重试')
   }
-  const bytes = new Uint8Array(await f.arrayBuffer())
-  if (!editor.value || editor.value.isDestroyed) return
-  book.doc.transact(() => {
-    const src = book.addFile(f.name, bytes)
-    if (imageType(f.name)) editor.value!.chain().focus().setImage({ src, alt: f.name }).run()
-    else
-      editor
-        .value!.chain()
-        .focus()
-        .insertContent({
-          type: 'text',
-          text: '📎 ' + f.name,
-          marks: [{ type: 'link', attrs: { href: src } }],
-        })
-        .run()
-  })
+}
+function dropFiles(event: DragEvent) {
+  const e = editor.value
+  if (!e || !editable.value || !event.dataTransfer) return
+  const files = Array.from(event.dataTransfer.files)
+  const inside = event.target instanceof Node && e.view.dom.contains(event.target)
+  const at = inside ? e.view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos : undefined
+  void insert(files, at ?? 'end')
 }
 function picked(e: Event) {
   const input = e.target as HTMLInputElement
-  if (input.files?.length) void insert(input.files[0])
+  void insert(Array.from(input.files || []))
   input.value = ''
 }
 function openMenu(start: number, end: number, term = '') {
@@ -204,23 +224,13 @@ const editor = useEditor({
       showOnlyCurrent: true,
     }),
   ],
-  editable: space.canWrite,
+  editable: editable.value,
   editorProps: {
     attributes: { role: 'textbox', 'aria-label': '页面正文', spellcheck: 'false' },
     handlePaste: (_, e) => {
-      const f = e.clipboardData?.files?.[0]
-      if (f) {
-        void insert(f)
-        return true
-      }
-      return false
-    },
-    handleDrop: (view, e, _slice, moved) => {
-      const f = e.dataTransfer?.files[0]
-      if (moved || !f) return false
-      const position = view.posAtCoords({ left: e.clientX, top: e.clientY })
-      if (position) editor.value?.commands.setTextSelection(position.pos)
-      void insert(f)
+      const files = Array.from(e.clipboardData?.files ?? [])
+      if (!files.length) return false
+      void insert(files)
       return true
     },
     handleClick: (_, __, event) => {
@@ -271,7 +281,7 @@ const editor = useEditor({
   },
   onUpdate: ({ editor: e }) => {
     emit('change')
-    if (!e.isFocused || !space.canWrite) return
+    if (!e.isFocused || !editable.value) return
     const { $from } = e.state.selection
     const line = $from.parent.textBetween(0, $from.parentOffset)
     const term = /(?:^|\s)[/／]([a-zA-Z0-9\u4e00-\u9fa5]{0,10})$/.exec(line)
@@ -292,6 +302,8 @@ function jump(pos: number) {
   if (dom instanceof HTMLElement) dom.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 defineExpose({
+  pickFiles,
+  dropFiles,
   outline,
   jump,
   focus: () => editor.value?.commands.focus('end'),
@@ -305,14 +317,15 @@ defineExpose({
 })
 onBeforeUnmount(() => {
   space.awareness.setLocalStateField('cursor', null)
+  if (space instanceof TeamSpace) space.leavePage()
 })
 </script>
 
 <template>
   <div class="editor-shell" v-if="editor">
-    <input type="file" ref="file" hidden @change="picked" />
+    <input type="file" ref="file" multiple hidden @change="picked" />
     <DragHandle
-      v-if="space.canWrite"
+      v-if="editable"
       :editor="editor"
       :on-node-change="
         ({ pos }: { pos: number }) => {
@@ -325,7 +338,7 @@ onBeforeUnmount(() => {
         ><GripVertical :size="16" />
       </div>
     </DragHandle>
-    <BubbleMenu v-if="space.canWrite" :editor="editor" :options="{ placement: 'top', offset: 8 }">
+    <BubbleMenu v-if="editable" :editor="editor" :options="{ placement: 'top', offset: 8 }">
       <div class="bubble shadow">
         <template v-if="!linking">
           <button
@@ -385,7 +398,7 @@ onBeforeUnmount(() => {
         ></template>
       </div>
     </BubbleMenu>
-    <div v-if="editor.isActive('table') && space.canWrite" class="table-tools shadow">
+    <div v-if="editor.isActive('table') && editable" class="table-tools shadow">
       <button @click="editor.chain().focus().addRowAfter().run()">＋ 行</button
       ><button @click="editor.chain().focus().addColumnAfter().run()">＋ 列</button>
       <button @click="editor.chain().focus().deleteRow().run()">删行</button

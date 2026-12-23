@@ -13,7 +13,7 @@ export default defineConfig({
         const page = await readFile('dist/index.html')
         const script = await readFile('public/sw.js', 'utf8')
         const hash = createHash('sha256').update(page).update(script).digest('hex').slice(0, 16)
-        await writeFile('dist/sw.js', script.replace('foldmark-shell-v1', 'foldmark-shell-' + hash))
+        await writeFile('dist/sw.js', script.replace(/foldmark-shell-v\d+/, 'foldmark-shell-' + hash))
       },
     },
   ],

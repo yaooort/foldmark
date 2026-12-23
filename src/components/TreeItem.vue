@@ -8,7 +8,8 @@ const props = defineProps<{
   depth: number
   active: string
   expanded: Set<string>
-  canWrite: boolean
+  canWrite: (id: string) => boolean
+  canCreate: boolean
   actions: {
     open: (id: string) => void
     add: (id: string) => void
@@ -24,7 +25,7 @@ let target: HTMLElement | null = null
 let dragging = false
 function down(e: PointerEvent) {
   dragging = false
-  if (!props.canWrite || e.button !== 0 || e.pointerType === 'touch') return
+  if (!props.canWrite(props.node.id) || e.button !== 0 || e.pointerType === 'touch') return
   start = { x: e.clientX, y: e.clientY }
   const button = e.currentTarget as HTMLElement
   button.setPointerCapture(e.pointerId)
@@ -40,7 +41,7 @@ function over(e: PointerEvent) {
   target.dataset.drop = y - target.getBoundingClientRect().top < 9 ? 'before' : 'inside'
 }
 function drop() {
-  if (target && props.canWrite && target.dataset.drop) {
+  if (target && props.canWrite(props.node.id) && target.dataset.drop) {
     if (target.dataset.drop === 'before')
       props.actions.move(props.node.id, target.dataset.parent || '', target.dataset.page)
     else props.actions.move(props.node.id, target.dataset.page!)
@@ -88,7 +89,13 @@ function reset() {
     </button>
     <div class="tree-actions">
       <button aria-label="页面选项" @click="actions.menu(node.id, $event)"><Ellipsis /></button>
-      <button v-if="canWrite" aria-label="添加子页面" @click="actions.add(node.id)"><Plus /></button>
+      <button
+        v-if="canCreate && canWrite(node.id)"
+        aria-label="添加子页面"
+        @click="actions.add(node.id)"
+      >
+        <Plus />
+      </button>
     </div>
   </div>
   <template v-if="expanded.has(node.id) && depth < 100">
@@ -101,10 +108,11 @@ function reset() {
       :active="active"
       :expanded="expanded"
       :can-write="canWrite"
+      :can-create="canCreate"
       :actions="actions"
     />
     <button
-      v-if="!children.length && canWrite"
+      v-if="!children.length && canCreate && canWrite(node.id)"
       class="no-child"
       :style="{ paddingLeft: 36 + depth * 17 + 'px' }"
       @click="actions.add(node.id)"

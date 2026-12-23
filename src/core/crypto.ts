@@ -58,14 +58,37 @@ export async function open(key: CryptoKey, aad: string, text: string) {
 }
 
 const rsa = { name: 'RSA-OAEP', hash: 'SHA-256' }
-export async function newDevice() {
-  const keys = await crypto.subtle.generateKey(
+const pair = (extractable: boolean) =>
+  crypto.subtle.generateKey(
     { ...rsa, modulusLength: 3072, publicExponent: new Uint8Array([1, 0, 1]) },
-    false,
+    extractable,
     ['wrapKey', 'unwrapKey'],
   )
+export async function newDevice() {
+  const keys = await pair(false)
   const pub = b64(new Uint8Array(await crypto.subtle.exportKey('spki', keys.publicKey)))
   return { pub, secret: keys.privateKey, id: await fingerprint(pub) }
+}
+// A creator can put an envelope in the backup using only this public key.
+// Only owner devices and the offline recovery code can unlock the vault private key.
+export async function newVault(root: CryptoKey, epoch: string) {
+  const keys = await pair(true)
+  const pub = b64(new Uint8Array(await crypto.subtle.exportKey('spki', keys.publicKey)))
+  const locked = await seal(
+    root,
+    'vault:' + epoch,
+    new Uint8Array(await crypto.subtle.exportKey('pkcs8', keys.privateKey)),
+  )
+  return { pub, locked }
+}
+export async function unlockVault(root: CryptoKey, epoch: string, locked: string) {
+  return crypto.subtle.importKey(
+    'pkcs8',
+    owned(await open(root, 'vault:' + epoch, locked)),
+    rsa,
+    false,
+    ['unwrapKey'],
+  )
 }
 export async function fingerprint(pub: string) {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', utf8.encode(pub)))

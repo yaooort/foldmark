@@ -15,6 +15,9 @@ export class Workspace {
   readonly connected = ref(false)
   readonly error = ref('')
   readonly canWrite: boolean
+  canEdit(_id: string) {
+    return this.canWrite
+  }
   readonly scope: string
   readonly epoch: string
   private channel: BroadcastChannel

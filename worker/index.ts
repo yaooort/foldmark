@@ -16,10 +16,7 @@ import {
   type Identity,
 } from './auth'
 import { archive, archiveEnabled, type Packet } from './archive'
-
-const validId = (s: string) => typeof s === 'string' && /^[a-zA-Z0-9-]{16,80}$/.test(s)
-const cipher = (s: string, limit = 7_000_000) =>
-  typeof s === 'string' && s.length >= 40 && s.length <= limit && !/[^A-Za-z0-9+/=]/.test(s)
+import { PageStore, validId, cipher } from './pages'
 interface Member extends Record<string, string> {
   id: string
   uid: string
@@ -75,6 +72,7 @@ export default {
 
 export class Workspace extends DurableObject<Env> {
   private sql = this.ctx.storage.sql
+  private pages = new PageStore(this.ctx.storage)
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     this.sql.exec(
@@ -109,13 +107,17 @@ export class Workspace extends DurableObject<Env> {
   private member(id: string) {
     return this.sql.exec<Member>('SELECT * FROM devices WHERE id=?', id).toArray()[0]
   }
-  private broadcast(message: string, except?: WebSocket) {
+  private broadcast(message: string, except?: WebSocket, page?: string, version?: string) {
     for (const ws of this.ctx.getWebSockets()) {
       if (ws === except) continue
       try {
         const user = ws.deserializeAttachment() as Session
         if (user.exp < Date.now()) ws.close(4001, 'expired')
-        else ws.send(message)
+        else if (
+          !page ||
+          (version && user.epoch === this.get('epoch') && this.pages.can(user, page, version))
+        )
+          ws.send(message)
       } catch {
         /* connection closed */
       }
@@ -123,15 +125,21 @@ export class Workspace extends DurableObject<Env> {
   }
   private read(after: number, epoch?: string) {
     const query =
-      'SELECT seq,id,epoch,data FROM changes WHERE seq>? ' +
+      'SELECT c.seq,c.id,c.epoch,c.data,l.page,l.version,l.backup FROM changes c LEFT JOIN page_log l USING(seq) WHERE c.seq>? ' +
       (epoch ? 'AND epoch=? ' : '') +
-      'ORDER BY seq LIMIT 250'
+      'ORDER BY c.seq LIMIT 250'
     const rows: Packet[] = []
     let size = 0
     for (const row of this.sql.exec(query, ...(epoch ? [after, epoch] : [after]))) {
+      if (row.page) row.data = this.pages.payload(Number(row.seq), String(row.data))
       if (rows.length && size + String(row.data).length > 4_000_000) break
       size += String(row.data).length
-      rows.push(row as unknown as Packet)
+      const packet = row as unknown as Packet
+      rows.push(
+        packet.page
+          ? packet
+          : { seq: packet.seq, id: packet.id, epoch: packet.epoch, data: packet.data },
+      )
     }
     return rows
   }
@@ -171,7 +179,8 @@ export class Workspace extends DurableObject<Env> {
     const id = req.headers.get('X-Device') || url.searchParams.get('device') || ''
     if (!/^[a-f0-9]{64}$/.test(id)) return fail('无效设备标识')
     const post = req.method === 'POST'
-    if (Number(req.headers.get('Content-Length')) > 8_000_000) return fail('更新过大', 413)
+    const limit = owner && ['library', 'permissions'].includes(path) ? 32_000_000 : 8_000_000
+    if (Number(req.headers.get('Content-Length')) > limit) return fail('更新过大，请分批操作', 413)
     const body = post ? await req.json<any>() : {}
     if (path === 'register' && post) {
       if (typeof body.pub !== 'string' || body.pub.length > 1024) return fail('无效公钥')
@@ -211,6 +220,7 @@ export class Workspace extends DurableObject<Env> {
     }
     if (!m || m.uid !== user.uid) return fail('身份与设备不符', 403)
     const epoch = this.get('epoch')
+    const vault = this.get('vault')
     if (path === 'register' && post) {
       if (
         owner &&
@@ -221,7 +231,24 @@ export class Workspace extends DurableObject<Env> {
           .toArray().length
       )
         await this.schedule()
-      return json({ epoch, role: m.role, wrapped: m.wrapped })
+      return json({
+        epoch,
+        role: m.role,
+        wrapped: m.wrapped,
+        library:
+          vault && m.role !== 'pending'
+            ? { pub: this.get('vaultPub'), locked: m.role === 'owner' ? vault : undefined }
+            : undefined,
+      })
+    }
+    const admin = owner && m.role === 'owner'
+    if (path === 'library' && post && owner && (!epoch || admin) && body.epoch === epoch) {
+      const response = this.pages.install(epoch, id, body, !!vault)
+      if (response.ok) {
+        this.closePeers()
+        await this.schedule()
+      }
+      return response
     }
     if (
       path === 'init' &&
@@ -245,10 +272,9 @@ export class Workspace extends DurableObject<Env> {
       await this.schedule()
       return json({ ok: true })
     }
-    if (!epoch || !m.wrapped || m.role === 'pending') return fail('设备尚未获准', 403)
+    if (!epoch || (!vault && !m.wrapped) || m.role === 'pending') return fail('设备尚未获准', 403)
     if ((post ? body.epoch : url.searchParams.get('epoch')) !== epoch)
       return fail('工作空间密钥已更换，请刷新', 409)
-    const admin = owner && m.role === 'owner'
     if (path === 'invite' && post && admin) {
       const ticket = invitation(body.login)
       if (ticket instanceof Response) return ticket
@@ -269,6 +295,19 @@ export class Workspace extends DurableObject<Env> {
     }
     if (path === 'status')
       return json({
+        permissions: admin && vault ? this.pages.permissions() : [],
+        versions:
+          admin && vault
+            ? Object.fromEntries(
+                this.sql
+                  .exec<{ page: string; version: string }>('SELECT page,version FROM documents')
+                  .toArray()
+                  .map((d) => [d.page, d.version]),
+              )
+            : {},
+        cursor: admin
+          ? this.sql.exec<{ n: number }>('SELECT COALESCE(MAX(seq),0) n FROM changes').one().n
+          : undefined,
         members: admin ? this.sql.exec('SELECT id,uid,login,pub,role FROM devices').toArray() : [],
         invitations: admin
           ? this.sql
@@ -284,14 +323,59 @@ export class Workspace extends DurableObject<Env> {
       if (
         !peer ||
         peer.id === id ||
-        !cipher(body.wrapped, 1024) ||
+        peer.role !== 'pending' ||
+        ((!vault || peer.uid === this.env.OWNER_ID) && !cipher(body.wrapped, 1024)) ||
         !['editor', 'viewer'].includes(body.role)
       )
         return fail('授权无效')
       const role = peer.uid === this.env.OWNER_ID ? 'owner' : body.role
-      this.sql.exec('UPDATE devices SET role=?,wrapped=? WHERE id=?', role, body.wrapped, peer.id)
+      this.sql.exec(
+        'UPDATE devices SET role=?,wrapped=? WHERE id=?',
+        role,
+        vault && role !== 'owner' ? '' : body.wrapped,
+        peer.id,
+      )
       this.closePeers(peer.id)
       return json({ ok: true })
+    }
+    if (vault) {
+      if (path === 'pages' && !post) return this.pages.list(m)
+      if (path === 'read-pages' && post) return this.pages.read(m, body.pages)
+      let result: Response | undefined
+      if (path === 'create-pages' && post) result = this.pages.create(epoch, m, body.pages)
+      if (path === 'edit-page' && post) result = this.pages.edit(epoch, m, body)
+      if (path === 'permissions' && post && admin)
+        result = this.pages.change(epoch, body.pages, body.remove)
+      if (result) {
+        if (result.ok) {
+          if (path === 'permissions' && body.remove) this.closePeers(body.remove)
+          if (path === 'permissions') this.broadcast(JSON.stringify({ t: 'catalog' }))
+          else if (path === 'create-pages') {
+            for (const ws of this.ctx.getWebSockets()) {
+              const client = ws.deserializeAttachment() as Session
+              if (
+                client.epoch === epoch &&
+                client.exp > Date.now() &&
+                (client.role === 'owner' || client.id === id)
+              )
+                try {
+                  ws.send(JSON.stringify({ t: 'catalog' }))
+                } catch {
+                  /* detached */
+                }
+            }
+          } else
+            this.broadcast(
+              JSON.stringify({ t: 'changed', page: body.page, version: body.version }),
+              undefined,
+              body.page,
+              body.version,
+            )
+          await this.schedule()
+        }
+        return result
+      }
+      if (!['archive', 'socket'].includes(path)) return fail('请使用逐页加密版本', 403)
     }
     if (path === 'revoke' && post && admin && body.id !== id) {
       const peer = this.member(body.id)
@@ -349,7 +433,7 @@ export class Workspace extends DurableObject<Env> {
     }
     if (path === 'socket' && req.headers.get('Upgrade') === 'websocket') {
       const pair = new WebSocketPair()
-      this.broadcast(JSON.stringify({ t: 'hello' }))
+      if (!vault) this.broadcast(JSON.stringify({ t: 'hello' }))
       this.ctx.acceptWebSocket(pair[1])
       pair[1].serializeAttachment({ ...user, id, role: m.role, epoch })
       return new Response(null, { status: 101, webSocket: pair[0] })
@@ -373,7 +457,17 @@ export class Workspace extends DurableObject<Env> {
       return
     }
     try {
-      const { t, data } = JSON.parse(message)
+      const { t, data, page, version } = JSON.parse(message)
+      if (this.get('vault')) {
+        if (
+          !['live', 'presence'].includes(t) ||
+          !cipher(data) ||
+          !this.pages.can(s, page, version, t === 'live')
+        )
+          return
+        this.broadcast(JSON.stringify({ t, page, version, data }), ws, page, version)
+        return
+      }
       if ((t === 'live' && s.role !== 'viewer') || t === 'presence') {
         if (cipher(data)) this.broadcast(JSON.stringify({ t, data }), ws)
       }

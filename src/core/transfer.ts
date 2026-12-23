@@ -233,10 +233,13 @@ export function importFiles(book: Book, files: Map<string, Uint8Array>, parent =
     }
   }
   const state = Y.encodeStateAsUpdate(temp.doc)
-  temp.destroy()
-  if (cloud && gzipSync(state, { level: 3 }).length > 4800000)
-    throw Error('单次团队导入超过 4.8 MB（压缩后），请分批导入或减少附件。此次没有写入。')
-  Y.applyUpdate(book.doc, state, 'import')
+  try {
+    if (cloud && gzipSync(state, { level: 3 }).length > 4800000)
+      throw Error('单次团队导入超过 4.8 MB（压缩后），请分批导入或减少附件。此次没有写入。')
+    book.importBook(temp, state)
+  } finally {
+    temp.destroy()
+  }
   if ([...docs.keys()].some((k) => k.endsWith('.csv')))
     warnings.push('数据库已转为表格，视图、公式及关联需要手动核对')
   return { first, count: docs.size, assets: assets.size, warnings: [...new Set(warnings)] }
@@ -284,7 +287,7 @@ export function exportZip(book: Book) {
       .markdown(p.id)
       .replace(/\]\(#(asset|page)-([a-z0-9-]+)\)/gi, (original, kind, id) => {
         if (kind === 'page' && name.has(id)) return '](' + relative(key, name.get(id) + '.md') + ')'
-        const file = book.files.get(id)
+        const file = book.forPage(p.id).files.get(id)
         if (!file) return original
         const path = '_assets/' + id + '-' + safe(file.name)
         files[path] = file.bytes

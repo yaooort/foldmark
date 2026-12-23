@@ -9,24 +9,66 @@ import {
   RefreshCw,
   ArrowUpRight,
   Check,
+  FileLock2,
+  Link2,
+  UserPlus,
 } from '@lucide/vue'
 import type { Workspace } from '../core/sync'
+import { TeamSpace } from '../core/team'
+import type { Page } from '../core/book'
+import type { Access } from '../core/library'
 import { Cloud, type Member, type Status, type Session } from '../core/cloud'
 import { exportKey } from '../core/crypto'
 import { setPref } from '../core/storage'
-const props = defineProps<{ space: Workspace; session: Session; waiting?: Cloud }>()
-const emit = defineEmits<{ message: [t: string]; close: [] }>()
+const props = defineProps<{
+  space: Workspace | TeamSpace
+  session: Session
+  waiting?: Cloud
+  pageId: string
+  currentPage?: Page
+  teamTab: boolean
+}>()
+const emit = defineEmits<{ message: [t: string]; close: []; backup: [] }>()
+const team = props.space instanceof TeamSpace ? props.space : undefined
+const teamTab = ref(props.teamTab || !team || !props.pageId)
+const page = computed(() => props.currentPage)
+const choice = ref<Record<string, 'none' | 'editor' | 'viewer'>>({})
 const cloud = computed(() => props.space.cloud || props.waiting)
 const status = ref<Status>()
 const busy = ref(false),
   error = ref(''),
   recovery = ref(''),
   copied = ref(false)
-const role = ref<'viewer' | 'editor'>('editor')
+const role = ref<'viewer' | 'editor'>('viewer')
 const verifying = ref<Member>()
 const url = location.origin + '/?cloud=1'
 const nickname = ref(''),
   inviteURL = ref('')
+const members = computed(
+  () => status.value?.members.filter((m) => m.role !== 'pending' && m.role !== 'owner') ?? [],
+)
+const assigned = (id: string) =>
+  status.value?.permissions.find((g) => g.page === props.pageId && g.device === id)?.role ?? 'none'
+const changed = computed(() => members.value.some((m) => choice.value[m.id] !== assigned(m.id)))
+async function applyPermissions() {
+  if (!status.value || !team || !page.value) return
+  const grants: Access[] = []
+  for (const member of members.value) {
+    const access = choice.value[member.id]
+    if (access && access !== 'none') grants.push({ device: member.id, page: props.pageId, role: access })
+  }
+  await team.share(props.pageId, grants, status.value)
+  await reload()
+  emit('message', '已更新此页权限并更换页面密钥')
+}
+function switchTab(next: boolean) {
+  if (busy.value) return
+  if (next && changed.value && !confirm('放弃未保存的页面权限？')) return
+  teamTab.value = next
+  recovery.value = ''
+  error.value = ''
+  if (!next) void run(reload)
+}
 async function invite() {
   const { code } = await cloud.value!.post<{ code: string }>('invite', { login: nickname.value })
   inviteURL.value = url + '#join-' + code
@@ -49,7 +91,10 @@ async function run(action: () => Promise<unknown>) {
   }
 }
 const reload = async () => {
+  if (team && !teamTab.value && team.cloud.role === 'owner' && (!team.saved.value || team.pending.value))
+    await team.sync()
   status.value = await cloud.value!.status()
+  choice.value = Object.fromEntries(members.value.map((m) => [m.id, assigned(m.id)]))
 }
 onMounted(() => {
   if (props.space.cloud) void run(reload)
@@ -70,17 +115,21 @@ async function revoke(peer: Member) {
     !confirm(
       peer.role === 'pending'
         ? '拒绝此设备申请？'
-        : '移除此设备并更换工作空间密钥？已下载的内容仍可被读取。请先让其他成员保存改动。',
+        : peer.role === 'owner'
+          ? '移除此管理员设备并更换全部密钥？请先让团队同步，完成后重新保存恢复码。'
+          : '移除此设备并更换它能访问的页面密钥？已下载的内容仍可被读取。',
     )
   )
     return
-  await props.space.sync()
-  await c.revoke(peer.id, status.value!.members, props.space.book.doc, props.space.cursor)
-  if (peer.role !== 'pending') location.reload()
+  if (team) await team.revoke(peer)
+  else if ('cursor' in props.space)
+    await c.revoke(peer.id, status.value!.members, props.space.book.doc, props.space.cursor)
+  if (peer.role === 'owner') location.reload()
   else await reload()
 }
 async function approve() {
   await cloud.value!.approve(verifying.value!, role.value)
+  role.value = 'viewer'
   verifying.value = undefined
   await reload()
 }
@@ -97,11 +146,75 @@ async function logout() {
   await setPref('user', null)
   location.assign('/')
 }
+function finishBackup() {
+  recovery.value = ''
+  emit('backup')
+}
 </script>
 <template>
   <section class="sharing">
-    <h2>共享工作空间</h2>
-    <template v-if="!space.cloud">
+    <div v-if="team && pageId" class="sharing-tabs">
+      <button :class="{ selected: !teamTab }" :aria-pressed="!teamTab" @click="switchTab(false)">
+        <FileLock2 />页面权限
+      </button>
+      <button :class="{ selected: teamTab }" :aria-pressed="teamTab" @click="switchTab(true)">
+        <Users />团队与设备
+      </button>
+    </div>
+    <h2 v-else>共享工作空间</h2>
+    <template v-if="team && !teamTab">
+      <div class="page-label">
+        <span>{{ page?.icon || '📄' }}</span>
+        <strong class="truncate">{{ page?.title || '未命名' }}</strong>
+        <button class="icon" title="刷新页面权限" :disabled="busy" @click="run(reload)">
+          <RefreshCw />
+        </button>
+      </div>
+      <div class="notice">
+        <LockKeyhole />此页独立加密。只有管理员和获准成员能访问，子页面需单独分享。
+      </div>
+      <template v-if="cloud?.role === 'owner'">
+        <div class="access-row">
+          <span class="access-avatar">我</span><strong class="truncate">你 · 管理员</strong
+          ><small>完全访问</small>
+        </div>
+        <div class="access-row" v-for="person in members" :key="person.id">
+          <span class="access-avatar">{{ person.login.slice(0, 1) }}</span>
+          <div class="truncate">
+            <strong>{{ person.login }}</strong><small>{{ person.id.slice(0, 10) }}</small>
+          </div>
+          <select
+            :disabled="busy"
+            v-model="choice[person.id]"
+            :aria-label="person.login + ' 的页面权限'"
+          >
+            <option value="none">不可访问</option>
+            <option value="viewer">可查看</option>
+            <option value="editor">可编辑</option>
+          </select>
+        </div>
+        <button class="invite-person" @click="switchTab(true)"><UserPlus />邀请成员或核对设备</button>
+        <p v-if="changed">保存时会更换本页密钥。已下载的内容无法收回，请先让协作者同步修改。</p>
+      </template>
+      <p v-else>
+        你对此页拥有{{ team.canEdit(pageId) ? '编辑' : '查看' }}权限。需要调整时请联系管理员。
+      </p>
+      <div class="pair">
+        <button class="button" :disabled="busy" @click="run(() => copy(url + '#page-' + pageId))">
+          <Check v-if="copied" /><Link2 v-else />{{ copied ? '已复制' : '复制页面链接' }}
+        </button>
+        <button
+          v-if="cloud?.role === 'owner' && members.length"
+          class="button primary end"
+          :disabled="busy || !changed"
+          @click="run(applyPermissions)"
+        >
+          保存权限
+        </button>
+      </div>
+      <small>链接仅用于定位页面，转发不会授予权限。</small>
+    </template>
+    <template v-else-if="!space.cloud">
       <div class="notice"><LockKeyhole />当前文档仅保存在本机浏览器，未上传至云端。</div>
       <template v-if="session.mode === 'local'">
         <p>此站点运行在本地模式。部署协作服务并配置登录后，可邀请成员一起编辑。</p>
@@ -141,13 +254,13 @@ async function logout() {
             : cloud.role === 'owner'
               ? '· 管理员'
               : cloud.role === 'viewer'
-                ? '· 只读'
-                : '· 可编辑'
+                ? '· 成员'
+                : '· 可新建页面'
         }}
       </div>
       <template v-if="cloud.role === 'owner'">
         <h3>邀请成员</h3>
-        <p>仅限邀请加入。每个链接限一台设备，核对指纹并授权后，成员可以访问整个工作空间。</p>
+        <p>仅限邀请加入，每个链接限一台设备。核对指纹后，成员仍需在「页面权限」中逐篇授权。</p>
         <template v-if="session.codes">
           <div class="copyline">
             <input
@@ -188,7 +301,7 @@ async function logout() {
           <Users />{{ d.login }}
           <small
             >{{ d.id.slice(0, 10) }} ·
-            {{ { owner: '管理员', pending: '待授权', viewer: '只读', editor: '编辑' }[d.role] }}</small
+            {{ { owner: '管理员', pending: '待授权', viewer: '成员', editor: '可新建' }[d.role] }}</small
           >
           <span class="spacer" />
           <small v-if="d.id === cloud.dev.id">此设备</small>
@@ -203,10 +316,11 @@ async function logout() {
           <strong>核对 {{ verifying.login }} 的完整指纹</strong>
           <code class="fingerprint">{{ verifying.id }}</code>
           <div class="pair">
-            <select v-model="role">
-              <option value="editor">可编辑</option>
-              <option value="viewer">仅查看</option>
+            <select v-if="verifying.uid !== cloud.user.uid" v-model="role" aria-label="新建页面权限">
+              <option value="viewer">仅限获准页面</option>
+              <option value="editor">允许新建自己的页面</option>
             </select>
+            <strong v-else>管理员设备，可访问全部页面</strong>
             <button class="button primary" :disabled="busy" @click="run(approve)">核对一致，授权</button>
           </div>
         </div>
@@ -248,8 +362,9 @@ async function logout() {
           </button>
         </div>
         <template v-if="recovery"
-          ><p class="danger">请离线保管，勿发送给其他人。密钥轮换后需要重新备份。</p>
-          <code class="fingerprint">{{ recovery }}</code></template
+          ><p class="danger">新版恢复码可解密全部页面，请离线保管。保留旧恢复码以读取旧版归档。</p>
+          <code class="fingerprint">{{ recovery }}</code>
+          <button class="button" @click="finishBackup">已离线保存，隐藏恢复码</button></template
         >
       </template>
       <p>本机指纹 {{ cloud.dev.id.slice(0, 16) }}</p>

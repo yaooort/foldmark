@@ -63,6 +63,30 @@ export class Book {
   readonly settings = this.doc.getMap<string>('settings')
   private urls = new Map<string, string>()
   constructor(readonly doc = new Y.Doc()) {}
+  forPage(_id: string): Book {
+    return this
+  }
+  observe(changed: () => void) {
+    this.pages.observeDeep(changed)
+    this.settings.observe(changed)
+  }
+  importBook(_source: Book, state: Uint8Array) {
+    Y.applyUpdate(this.doc, state, 'import')
+  }
+  duplicate(id: string) {
+    const { title, cover, icon, parent } = this.get(id)!
+    const next = this.create({
+      title: (title || '未命名') + ' 副本',
+      cover,
+      icon,
+      parent,
+      body: this.markdown(id),
+    })
+    const target = this.forPage(next),
+      source = this.forPage(id)
+    if (target !== source) copyFiles(source, target, id)
+    return next
+  }
   fragment(id: string) {
     return this.doc.getXmlFragment('body:' + id)
   }
@@ -110,7 +134,7 @@ export class Book {
         icon: d.icon ?? '',
         cover: d.cover ?? '',
         order: d.order ?? Date.now(),
-        deleted: false,
+        deleted: d.deleted ?? false,
       }
       const p = new Y.Map<unknown>()
       this.pages.set(id, p)
@@ -152,6 +176,38 @@ export class Book {
     for (const url of this.urls.values()) URL.revokeObjectURL(url)
     this.doc.destroy()
   }
+}
+
+// Follow links embedded in the page, never copy a shared attachment map wholesale.
+function copyFiles(source: Book, target: Book, id: string) {
+  const root = yXmlFragmentToProseMirrorRootNode(source.fragment(id), schema)
+  root.descendants((node) => {
+    const sources = [node.attrs.src, ...node.marks.map((mark) => mark.attrs.href)]
+    for (const src of sources) {
+      if (typeof src !== 'string' || !src.startsWith('#asset-')) continue
+      const key = src.slice(7),
+        file = source.files.get(key)
+      if (file && !target.files.has(key)) target.files.set(key, file)
+    }
+  })
+}
+
+// Splitting a legacy Y.Doc by filtering its update bytes would retain unrelated CRDT state.
+// Rebuild only this page's fields, rich text and referenced files in a fresh document.
+export function isolate(source: Book, id: string) {
+  const one = new Book()
+  const original = source.forPage(id)
+  const fields = original.get(id)
+  if (!fields || fields.id !== id) throw Error('找不到要迁移的页面')
+  one.doc.transact(() => {
+    one.create({ ...fields, body: '' })
+    const root = yXmlFragmentToProseMirrorRootNode(original.fragment(id), schema)
+    const target = one.fragment(id)
+    if (target.length) target.delete(0, target.length)
+    prosemirrorJSONToYXmlFragment(schema, root.toJSON(), target)
+    copyFiles(original, one, id)
+  })
+  return one
 }
 
 export function seed(b: Book) {

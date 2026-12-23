@@ -4,6 +4,7 @@ import { uuid, Book, seed } from './book'
 import * as Y from 'yjs'
 import { strFromU8 } from 'fflate'
 import { unpack } from './transfer'
+import { installLibrary, recoverPages, type PagePacket, type Access, type PageTicket } from './library'
 
 export interface Account {
   uid: string
@@ -20,13 +21,21 @@ export interface Member {
   role: Role
 }
 export interface Status {
+  permissions: Access[]
+  versions: Record<string, string>
+  cursor: number
   members: Member[]
   invitations: { uid: string; login: string; exp: number }[]
   archived: string
   error: string
   github: boolean
 }
-type Enrollment = { epoch: string; role: Role; wrapped: string }
+type Enrollment = {
+  epoch: string
+  role: Role
+  wrapped: string
+  library?: { pub: string; locked?: string }
+}
 export interface Session {
   google?: boolean
   codes?: boolean
@@ -71,7 +80,7 @@ export async function startupSession(
     const cached = await pref('user')
     if (!hasInvitation && cached?.exp > Date.now()) {
       const enrollment: Enrollment | undefined = await pref('member:' + cached.uid)
-      if (enrollment?.wrapped && enrollment.role !== 'pending') {
+      if ((enrollment?.wrapped || enrollment?.library) && enrollment.role !== 'pending') {
         return { session: { mode: 'cloud', user: cached }, offline: true }
       }
     }
@@ -80,6 +89,7 @@ export async function startupSession(
 }
 
 export class Cloud {
+  library?: Enrollment['library']
   key!: CryptoKey
   epoch = ''
   role: Role = 'pending'
@@ -96,20 +106,32 @@ export class Cloud {
     if (!info) throw Error('请先联网完成设备授权')
     if (!offline) await setPref(key, info)
     c.role = info.role
+    c.library = info.library
     c.epoch = info.epoch
     c.online = !offline
     if (info.wrapped) c.key = await unwrap(info.wrapped, dev.secret)
     return c
   }
   async init() {
-    const epoch = uuid(),
-      key = await newKey(),
-      b = new Book()
+    const b = new Book()
     seed(b)
     b.settings.set('name', '团队工作空间')
-    const snapshot = await seal(key, 'log:' + epoch, Y.encodeStateAsUpdate(b.doc))
-    b.destroy()
-    await api('init', { epoch, snapshot, wrapped: await wrap(key, this.dev.pub) }, this.dev.id)
+    try {
+      await installLibrary(this, b, 0, [
+        {
+          id: this.dev.id,
+          pub: this.dev.pub,
+          uid: this.user.uid,
+          login: this.user.login,
+          role: 'owner',
+        },
+      ])
+    } finally {
+      b.destroy()
+    }
+  }
+  pages() {
+    return api<{ pages: PageTicket[] }>('pages?epoch=' + this.epoch, undefined, this.dev.id)
   }
   status() {
     return api<Status>('status?epoch=' + this.epoch, undefined, this.dev.id)
@@ -125,7 +147,8 @@ export class Cloud {
     )
   }
   async approve(m: Member, role: 'editor' | 'viewer') {
-    await this.post('approve', { id: m.id, role, wrapped: await wrap(this.key, m.pub, m.id) })
+    const wrapped = !this.library || m.uid === this.user.uid ? await wrap(this.key, m.pub, m.id) : ''
+    await this.post('approve', { id: m.id, role, wrapped })
   }
   async revoke(id: string, members: Member[], doc: Y.Doc, cursor: number) {
     if (members.find((m) => m.id === id)?.role === 'pending') {
@@ -151,11 +174,14 @@ export async function recoverArchive(file: File, code: string) {
   const key = await importKey(secret)
   const files = unpack(new Uint8Array(await file.arrayBuffer()))
   const entries: Packet[] = []
+  const pages: PagePacket[] = []
   for (const [path, raw] of files) {
     if (!path.endsWith('.enc') || !path.includes('/' + epoch + '/')) continue
     const pack = JSON.parse(strFromU8(raw))
     if (pack.v === 1) entries.push(...pack.entries)
+    if (pack.v === 2) pages.push(...pack.entries)
   }
+  if (pages.length) return recoverPages(key, epoch, pages)
   if (!entries.length) throw Error('此备份中没有与恢复码匹配的版本')
   const recovered = new Book()
   let last = 0
