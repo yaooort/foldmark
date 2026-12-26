@@ -4,6 +4,10 @@
 
 **An open-source Markdown workspace for small teams.** Organize nested pages, edit together in real time, and decide who can read or edit each page. Run it in one browser or deploy it to your own Cloudflare account with optional encrypted backups in a separate private GitHub repository.
 
+![Foldmark workspace showing a nested page tree, a lake cover, a meeting reminder, and a camping checklist](./docs/screenshots/workspace-en.jpg)
+
+*These screenshots use a fictional Pinewood Club workspace. The checklist on Pine Lake Weekend links to the itinerary and gear list. The app menus are in Simplified Chinese.*
+
 > This repository contains application code, examples, and documentation. Keep notes, exports, private keys, login codes, recovery codes, and deployment credentials out of it. Forking the project grants no access to existing workspaces.
 
 ## Why we built Foldmark
@@ -35,6 +39,10 @@ Open the local URL printed in the terminal. Type `/` to insert a heading, task, 
 
 **A local workspace lives in this browser profile for this site.** Before clearing site data or changing browsers or domains, use **… → 导出全部 Markdown** (Export all Markdown). The exported ZIP contains plaintext. Creating a team workspace leaves existing local notes on the device.
 
+Turn on **深色模式** (Dark mode) under **工作空间设置** (Workspace settings). In this example, the two-day itinerary is a child of Pine Lake Weekend. You can edit each stop directly in the table.
+
+![Dark mode showing the breadcrumb path to the two-day itinerary, a table of four stops, and a photography tip](./docs/screenshots/itinerary-en.jpg)
+
 ## Deploy a team workspace
 
 Each deployment serves one team. Follow the steps above to clone the repository and install dependencies. Run the commands below from the project root. Collaboration requires a Cloudflare account with SQLite-backed Durable Objects. GitHub backups and third-party sign-in are optional.
@@ -63,6 +71,10 @@ You can start on Cloudflare's free plan. Costs depend on requests, connections, 
 2. After the member accepts, compare the **full device fingerprint** over a trusted channel. Approve the device and decide whether it can create pages. The member clicks **检查授权** (Check approval). They still have no access to existing pages.
 3. Open the page and go to **共享 → 页面权限** (Share → Page permissions). Choose **不可访问** (No access), **可查看** (View), or **可编辑** (Edit), then **保存权限** (Save permissions). A link alone grants no access.
 4. Try editing one page from two separate browser profiles. Check that edits appear in both. Switch the member to View and confirm they can still read the page, cannot modify it, and cannot see an unshared child page.
+
+For Pine Lake Weekend, Pine can edit, Heron can only view, and Spruce has no access. The short fingerprints under these names belong to temporary test devices.
+
+![Page permissions for Pine Lake Weekend showing three example members with Edit, View, and No access selected](./docs/screenshots/permissions-en.jpg)
 
 Members need a fresh invitation, fingerprint check, and page grants after switching devices, signing out, or reaching the end of a 30-day session. Reusing a nickname grants no previous permissions. Remove unused devices under **团队与设备**.
 
