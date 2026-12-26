@@ -13,3 +13,16 @@ coverage/
 *.enc
 *.pem
 .local/
+
+# Also ignore credentials copied out of the local setup directory.
+deploy.json
+管理员登录码.txt
+*恢复码*.txt
+recovery-code*.txt
+*.key
+*.p8
+*.p12
+*.pfx
+*.jwk
+*.keystore
+*.env

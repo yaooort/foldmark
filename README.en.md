@@ -1,0 +1,149 @@
+# <img src="./public/mark.svg" width="36" height="36" alt=""> Foldmark · 叠页
+
+[简体中文](./README.md) · **English**　|　[Try it locally](#try-it-locally) · [Deploy a team workspace](#deploy-a-team-workspace) · [Import from Notion](#import-from-notion) · [Security and privacy](#security-and-privacy) · [Backup and recovery](#backup-and-recovery)
+
+**An open-source Markdown workspace for small teams.** Organize nested pages, edit together in real time, and decide who can read or edit each page. Run it in one browser or deploy it to your own Cloudflare account with optional encrypted backups in a separate private GitHub repository.
+
+> This repository contains application code, examples, and documentation. Keep notes, exports, private keys, login codes, recovery codes, and deployment credentials out of it. Forking the project grants no access to existing workspaces.
+
+## Why we built Foldmark
+
+We started looking for an alternative when Notion became a paid tool for us. On a typical day, two to five people wrote in separate documents. Occasionally everyone edited the same page during a meeting. We wanted to keep the page tree and block editor, bring our Markdown files, screenshots, and attachments with us, and avoid maintaining a server or a database.
+
+Take a release meeting. The team can check off tasks together on the launch checklist. An outside collaborator can read the release notes. The budget, nested under the checklist, stays private. Each page has its own key and access list, even when the pages sit next to each other in the sidebar. If you change tools, you can export the pages and their attachments as a Markdown archive.
+
+| What you need | How Foldmark handles it |
+| --- | --- |
+| A place to try writing | Encrypted browser storage without an account or cloud credentials |
+| A growing knowledge base | Nested pages, drag to reorder, search, favorites, outlines, and local history |
+| A shared draft | Live cursors, simultaneous editing, and local changes that sync on reconnect |
+| Access to just one page | Single-use invitations, device fingerprint checks, and per-page view or edit access |
+| A team workspace without a server to maintain | One Cloudflare Worker with optional backups in a private GitHub repository |
+
+## Try it locally
+
+You'll need Git, Node.js 22.19 or later, npm, and a modern browser with Web Crypto and IndexedDB. The interface is currently in Simplified Chinese. This guide includes the exact labels for key actions.
+
+```sh
+git clone https://github.com/yaooort/foldmark.git
+cd foldmark
+npm ci
+npm run dev
+```
+
+Open the local URL printed in the terminal. Type `/` to insert a heading, task, table, or code block. Select text to format it. Drop images into the body at the insertion point, or onto the title or surrounding blank space to append them. You can also paste a screenshot or click **插入图片** (Insert image). PNG, JPEG, WebP, GIF, and AVIF display inline. Other files become attachments. Each batch can total up to 4 MiB.
+
+**A local workspace lives in this browser profile for this site.** Before clearing site data or changing browsers or domains, use **… → 导出全部 Markdown** (Export all Markdown). The exported ZIP contains plaintext. Creating a team workspace leaves existing local notes on the device.
+
+## Deploy a team workspace
+
+Each deployment serves one team. Follow the steps above to clone the repository and install dependencies. Run the commands below from the project root. Collaboration requires a Cloudflare account with SQLite-backed Durable Objects. GitHub backups and third-party sign-in are optional.
+
+### 1. Deploy for the first time
+
+Check `name` in [wrangler.jsonc](./wrangler.jsonc). The default is `foldmark`. If the account already has a Worker with that name, choose an unused name for your new team. Keep the `WORKSPACE` binding and SQLite migration.
+
+```sh
+npx wrangler login
+npx wrangler whoami
+npm run init:team
+npm run build
+npx wrangler deploy --secrets-file .local/deploy.json
+```
+
+- Confirm the target account with `whoami`. Run `init:team` only once per **new team**. For GitHub admin sign-in, replace that line with `npm run init:team -- 12345678`, substituting your numeric GitHub user ID.
+- The [setup script](./scripts/init.mjs) generates a random admin login code in `.local/管理员登录码.txt`. It stores `OWNER_ID`, `SESSION_SECRET`, and the login code digest `ADMIN_HASH` in `.local/deploy.json`. The directory is ignored by Git. Keep both files in secure storage and out of all repositories. The script refuses to overwrite existing files.
+- Open the HTTPS URL printed by Wrangler, sign in with the admin login code, and choose **创建加密团队空间** (Create encrypted team workspace). Go to **共享 → 团队与设备 → 显示恢复码** (Share → Team and devices → Show recovery code). **Store the recovery code offline.** Consider approving a second trusted admin device. The login code authenticates you. The recovery code decrypts backups. You need to keep them separately.
+
+You can start on Cloudflare's free plan. Costs depend on requests, connections, storage, and other account usage. Check [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) and [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/).
+
+### 2. Invite someone and share one page
+
+1. As an admin, go to **共享 → 团队与设备** (Share → Team and devices). Enter a nickname and send the invitation privately. Each link works once, for one member device, within 24 hours. You can cancel an invitation before device registration.
+2. After the member accepts, compare the **full device fingerprint** over a trusted channel. Approve the device and decide whether it can create pages. The member clicks **检查授权** (Check approval). They still have no access to existing pages.
+3. Open the page and go to **共享 → 页面权限** (Share → Page permissions). Choose **不可访问** (No access), **可查看** (View), or **可编辑** (Edit), then **保存权限** (Save permissions). A link alone grants no access.
+4. Try editing one page from two separate browser profiles. Check that edits appear in both. Switch the member to View and confirm they can still read the page, cannot modify it, and cannot see an unshared child page.
+
+Members need a fresh invitation, fingerprint check, and page grants after switching devices, signing out, or reaching the end of a 30-day session. Reusing a nickname grants no previous permissions. Remove unused devices under **团队与设备**.
+
+### 3. Optional backups and admin sign-in
+
+Create a **separate, initialized private repository** for encrypted data. Adding a README when creating it is sufficient. Create a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new) scoped to that repository alone, grant [Contents read and write](https://docs.github.com/en/rest/repos/contents#create-or-update-file-contents), and note the expiry date. Keep the private archive separate from the public source repository.
+
+```sh
+npm run connect -- owner/private-data https://foldmark.example.workers.dev
+```
+
+Substitute your data repository and site origin, with no path or trailing slash. Open the `127.0.0.1` address printed by the command. You can configure backups and Google sign-in independently. The [local helper](./scripts/connect.mjs) writes [Worker Secrets](https://developers.cloudflare.com/workers/configuration/secrets/) through Wrangler and closes after an hour. Use a trusted machine and keep the port local. Alternatively, run `npx wrangler secret put NAME` for each value.
+
+| Optional feature | Worker Secrets | Configuration |
+| --- | --- | --- |
+| Automatic backups | `DATA_REPO`, `REPO_TOKEN` | Use `owner/name`. No GitHub sign-in or GitHub Actions required |
+| Google admin sign-in | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_OWNER_EMAIL` | Create a web client in [Google Auth Platform](https://console.cloud.google.com/auth/clients). Register `https://your-domain/api/google/callback`. The app requests `openid email` and accepts only the configured, verified Gmail address |
+| GitHub admin sign-in | `OAUTH_ID`, `OAUTH_SECRET` | Configure a [GitHub OAuth app](https://github.com/settings/developers) manually with `https://your-domain/api/callback`. The numeric user ID must match `OWNER_ID`. Sign-in requests no repository access |
+
+Third-party sign-in is for admins only. Once the workspace exists, new admin devices also need approval from an existing admin device. Members always join by invitation.
+
+### 4. Update an existing deployment
+
+Back up your data, update the code in the original project directory, and run `npm ci` followed by `npm run deploy`. Keep the Cloudflare account, Worker name, site origin, and secrets unchanged. Skip `init:team`.
+
+If upgrading from the original workspace-wide encryption format, sync all devices first and keep the old recovery code. The first approved admin browser to open the new version online rebuilds an encrypted snapshot for each page. Migrated pages start with admin-only access. Save the new recovery code, verify the hierarchy, attachments, and backup, then share pages individually. Retain the old code for earlier archives.
+
+## Import from Notion
+
+[Export your Notion pages or workspace](https://www.notion.com/help/export-your-content) as **Markdown & CSV** with subpages, images, and attachments. Keep the original ZIP. In the destination workspace, choose **导入文档** (Import documents) and drop in the ZIP. The browser parses it locally without access to your Notion account. Individual `.md`, `.markdown`, and `.csv` files also work.
+
+- Start with one folder containing images, tables, and child pages. The importer uses paths and Notion page IDs to reconstruct the hierarchy, common internal links, and local attachments. It handles nested Export or Part ZIPs. Multiple pages go into a new folder. Reimporting creates copies.
+- CSV data becomes editable tables. Database views, formulas, relations, comments, history, permissions, and some complex blocks do not transfer faithfully. External images are blocked by default. Review the import warnings and a sample of pages before moving the rest in batches. Share pages after review.
+- The compressed ZIP and decompressed contents each have a 96 MiB limit, with up to 5,000 files. Individual pages are limited to 3 MiB and attachments to 4 MiB. Team imports allow up to 4.8 MB of compressed internal data per batch. Split larger exports by parent page.
+
+## Security and privacy
+
+| Location | What it handles |
+| --- | --- |
+| Trusted browser | Vue and Tiptap render plaintext. Yjs merges edits. IndexedDB holds encrypted documents, local history, device keys, and preferences |
+| Cloudflare Worker and SQLite Durable Object | Authenticate users, enforce access, relay WebSocket messages by page, and persist encrypted changes. Visible metadata includes accounts, device public keys, page and version IDs, access lists, IP addresses, timing, and traffic sizes |
+| Optional private GitHub repository | Stores `.enc` files containing ciphertext, wrapped keys, version IDs, and sequence numbers. Cloudflare handles live collaboration |
+
+### Who can read and write
+
+- **Admins can read every team page.** Only admins and the creator can initially access new, duplicated, or imported pages. Children do not inherit access. Moving a page preserves its permissions. A member who can only access a child sees it at the top level.
+- **View** allows reading, copying, and exporting. **Edit** also allows changing the title and body, moving a page, or sending it to the trash. Only admins can change access. Check link text, quotations, and attachments before sharing. They are part of the page.
+- Each team page has its own Y.Doc and randomly generated AES-256-GCM key. The browser encrypts titles, hierarchy, content, attachments, and cursor data. Additional authenticated data binds each encrypted message to its purpose, workspace key version, page ID, and page key version.
+- The browser wraps each page key for authorized devices using RSA-OAEP with 3072-bit keys and SHA-256. It also wraps a copy with the admin recovery public key. The corresponding recovery private key is encrypted. Regular members receive no workspace recovery key. The service enforces device, role, and version checks on reads, writes, and live messages.
+- Saving a changed access list rotates the page key and encrypts a fresh snapshot of the current content and referenced attachments. Removing a member device rotates the affected pages. Removing an admin device rotates the workspace recovery key and all page keys. Sync before rotation. Offline edits from a previous key version cannot merge automatically.
+
+### What encryption cannot protect
+
+End-to-end encryption depends on the delivered web code, operator, browser, and device. A compromised frontend or device can read plaintext. Signing out leaves local caches in place. Revoking access cannot retrieve downloaded copies, old keys, or screenshots. Avoid shared browser profiles. Foldmark has not undergone an independent security audit.
+
+Read the code for [cryptography](./src/core/crypto.ts), [page keys and recovery](./src/core/library.ts), [authentication](./worker/auth.ts), and [page authorization](./worker/pages.ts).
+
+## Backup and recovery
+
+**已同步 (Synced) means Cloudflare has received your updates. Check 上次归档 (Last archive) separately for GitHub.** WebSockets relay live changes. Pending changes normally persist in batches every 10 seconds. With backups configured, a write schedules an archive roughly 10 minutes later. The Worker checks that the repository is still private before each upload. Failed batches stay queued for retry.
+
+1. Edit a sample page. Under **共享 → 团队与设备**, click **立即归档** (Archive now) or wait for a scheduled backup and refresh the status. Verify the timestamp and look for `foldmark/<key-version>/*.enc` in the data repository. Keep the full directory. A single recent file usually contains only part of the history.
+2. Download the **entire private data repository as a ZIP**. In a separate, trusted local workspace, choose **导入文档 → 从加密 GitHub 归档恢复** (Import documents → Restore encrypted GitHub archive). Enter the matching recovery code and select the ZIP. The browser decrypts it and imports Markdown copies and attachments. Check titles, nested pages, and images.
+3. Restoring leaves the original workspace intact. Trash, edit history, and device permissions are excluded. Import size limits still apply. If all admin devices are lost, prepare a fresh deployment, restore the content from backup, and invite members again.
+
+> **The recovery code can decrypt the entire team archive for its key version.** Keep it offline, separate from the repository. Never paste it into issues, chats, or notes. Save a new code after workspace key rotation and keep earlier codes. If all approved admin devices and recovery codes are lost, the service cannot decrypt your data for you.
+
+### Capacity and editing limits
+
+The SQLite update log and GitHub archive grow over time. A page snapshot or single update can hold up to 7 million Base64 characters. Workspace key rotation requests are limited to about 31 MB and bulk member access removal requests to about 32 MB. Large attachments can prevent sharing or revocation. If you reach a limit, verify who still has access, back up first, then split the pages or migrate to smaller workspaces.
+
+Local history keeps up to 20 Markdown snapshots per page. Concurrent title edits leave a single merged title. Editing Markdown source and restoring history replace the entire page body. Coordinate with other editors first.
+
+## Development and license
+
+```sh
+npm test
+npm run build
+npm run preview
+```
+
+`npm test` uses Vitest, Web Crypto, fake-indexeddb, and Miniflare to check sync, permissions, imports, image insertion, and recovery. Tests simulate external OAuth and GitHub requests. `npm run build` type-checks the frontend and Worker. `npm run preview` serves the build with a local Worker. Production builds cache the app shell. The development server skips the offline cache.
+
+Released under the [MIT License](./LICENSE). Examples, reproduction steps, and improvements are welcome. Use synthetic data when reporting issues. Keep invitation links, credentials, real notes, and recovery codes private.
