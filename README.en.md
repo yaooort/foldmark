@@ -1,12 +1,12 @@
-# <img src="./public/mark.svg" width="36" height="36" alt=""> Foldmark · 叠页
+# <img src="./public/mark.svg" width="36" height="36" alt=""> Foldmark
 
 [简体中文](./README.md) · **English**　|　[Try it locally](#try-it-locally) · [Deploy a team workspace](#deploy-a-team-workspace) · [Import from Notion](#import-from-notion) · [Security and privacy](#security-and-privacy) · [Backup and recovery](#backup-and-recovery)
 
-**An open-source Markdown workspace for small teams.** Organize nested pages, edit together in real time, and decide who can read or edit each page. Run it in one browser or deploy it to your own Cloudflare account with optional encrypted backups in a separate private GitHub repository.
+**Foldmark is a private notes website for individuals and teams. The open-source software is free forever and you can deploy it for free.** Organize nested Markdown pages, edit together in real time, and decide who can view or edit each page. Run it within Cloudflare’s free tier without renting a server. Optionally archive encrypted backups in a separate private GitHub repository.
 
 ![Foldmark workspace showing a nested page tree, a lake cover, a meeting reminder, and a camping checklist](./docs/screenshots/workspace-en.jpg)
 
-*These screenshots use a fictional Pinewood Club workspace. The checklist on Pine Lake Weekend links to the itinerary and gear list. The app menus are in Simplified Chinese.*
+*These screenshots use a fictional Pinewood Club workspace. The checklist on Pine Lake Weekend links to the itinerary and gear list.*
 
 > This repository contains application code, examples, and documentation. Keep notes, exports, private keys, login codes, recovery codes, and deployment credentials out of it. Forking the project grants no access to existing workspaces.
 
@@ -26,7 +26,9 @@ Take a release meeting. The team can check off tasks together on the launch chec
 
 ## Try it locally
 
-You'll need Git, Node.js 22.19 or later, npm, and a modern browser with Web Crypto and IndexedDB. The interface is currently in Simplified Chinese. This guide includes the exact labels for key actions.
+You'll need Git, Node.js 22.19 or later, npm, and a modern browser with Web Crypto and IndexedDB.
+
+**Language** defaults to **Automatic**. Foldmark uses Simplified Chinese if Chinese is your browser’s first choice, and English otherwise. Use the globe on the sign-in screen or **Workspace settings → Language** to select English, Simplified Chinese, or Automatic. Your selection takes effect immediately and is saved in this browser. Existing notes and workspace names stay as written.
 
 ```sh
 git clone https://github.com/yaooort/foldmark.git
@@ -35,11 +37,11 @@ npm ci
 npm run dev
 ```
 
-Open the local URL printed in the terminal. Type `/` to insert a heading, task, table, or code block. Select text to format it. Drop images into the body at the insertion point, or onto the title or surrounding blank space to append them. You can also paste a screenshot or click **插入图片** (Insert image). PNG, JPEG, WebP, GIF, and AVIF display inline. Other files become attachments. Each batch can total up to 4 MiB.
+Open the local URL printed in the terminal. Type `/` to insert a heading, task, table, or code block. Select text to format it. Drop images into the body at the insertion point, or onto the title or surrounding blank space to append them. You can also paste a screenshot or click **Insert image**. PNG, JPEG, WebP, GIF, and AVIF display inline. Other files become attachments. Each batch can total up to 4 MiB.
 
-**A local workspace lives in this browser profile for this site.** Before clearing site data or changing browsers or domains, use **… → 导出全部 Markdown** (Export all Markdown). The exported ZIP contains plaintext. Creating a team workspace leaves existing local notes on the device.
+**A local workspace lives in this browser profile for this site.** Before clearing site data or changing browsers or domains, use **… → Export all Markdown**. The exported ZIP contains plaintext. Creating a team workspace leaves existing local notes on the device.
 
-Turn on **深色模式** (Dark mode) under **工作空间设置** (Workspace settings). In this example, the two-day itinerary is a child of Pine Lake Weekend. You can edit each stop directly in the table.
+Turn on **Dark mode** under **Workspace settings**. In this example, the two-day itinerary is a child of Pine Lake Weekend. You can edit each stop directly in the table.
 
 ![Dark mode showing the breadcrumb path to the two-day itinerary, a table of four stops, and a photography tip](./docs/screenshots/itinerary-en.jpg)
 
@@ -61,22 +63,26 @@ npx wrangler deploy --secrets-file .local/deploy.json
 
 - Confirm the target account with `whoami`. Run `init:team` only once per **new team**. For GitHub admin sign-in, replace that line with `npm run init:team -- 12345678`, substituting your numeric GitHub user ID.
 - The [setup script](./scripts/init.mjs) generates a random admin login code in `.local/管理员登录码.txt`. It stores `OWNER_ID`, `SESSION_SECRET`, and the login code digest `ADMIN_HASH` in `.local/deploy.json`. The directory is ignored by Git. Keep both files in secure storage and out of all repositories. The script refuses to overwrite existing files.
-- Open the HTTPS URL printed by Wrangler, sign in with the admin login code, and choose **创建加密团队空间** (Create encrypted team workspace). Go to **共享 → 团队与设备 → 显示恢复码** (Share → Team and devices → Show recovery code). **Store the recovery code offline.** Consider approving a second trusted admin device. The login code authenticates you. The recovery code decrypts backups. You need to keep them separately.
+- Open the HTTPS URL printed by Wrangler, sign in with the admin login code, and choose **Create encrypted team workspace**. Go to **Share → Team and devices → Show recovery code**. **Store the recovery code offline.** Consider approving a second trusted admin device. The login code authenticates you. The recovery code decrypts backups. You need to keep them separately.
 
-You can start on Cloudflare's free plan. Costs depend on requests, connections, storage, and other account usage. Check [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) and [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/).
+**How free deployment works**
+
+This version is free forever under the [MIT license](./LICENSE). There is no trial period, subscription, or per-seat fee. Local mode runs without a cloud account. To go online, use [Cloudflare Workers Free](https://developers.cloudflare.com/workers/platform/pricing/) with [SQLite-backed Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) and the included `workers.dev` address. For off-site archives, you can add a [private repository on GitHub Free](https://docs.github.com/en/get-started/learning-about-github/githubs-plans).
+
+Hosting and backups can stay at zero cost within the providers’ free allowances. Third-party plans and prices may change. If you exceed a quota, some operations may pause until it resets or you choose to upgrade.
 
 ### 2. Invite someone and share one page
 
-1. As an admin, go to **共享 → 团队与设备** (Share → Team and devices). Enter a nickname and send the invitation privately. Each link works once, for one member device, within 24 hours. You can cancel an invitation before device registration.
-2. After the member accepts, compare the **full device fingerprint** over a trusted channel. Approve the device and decide whether it can create pages. The member clicks **检查授权** (Check approval). They still have no access to existing pages.
-3. Open the page and go to **共享 → 页面权限** (Share → Page permissions). Choose **不可访问** (No access), **可查看** (View), or **可编辑** (Edit), then **保存权限** (Save permissions). A link alone grants no access.
-4. Try editing one page from two separate browser profiles. Check that edits appear in both. Switch the member to View and confirm they can still read the page, cannot modify it, and cannot see an unshared child page.
+1. As an admin, go to **Share → Team and devices**. Enter a nickname and send the invitation privately. Each link works once, for one member device, within 24 hours. You can cancel an invitation before device registration.
+2. After the member accepts, compare the **full device fingerprint** over a trusted channel. Approve the device and decide whether it can create pages. The member clicks **Check approval**. They still have no access to existing pages.
+3. Open the page and go to **Share → Page permissions**. Choose **No access**, **Can view**, or **Can edit**, then **Save permissions**. A link alone grants no access.
+4. Try editing one page from two separate browser profiles. Check that edits appear in both. Switch the member to **Can view** and confirm they can still read the page, cannot modify it, and cannot see an unshared child page.
 
 For Pine Lake Weekend, Pine can edit, Heron can only view, and Spruce has no access. The short fingerprints under these names belong to temporary test devices.
 
-![Page permissions for Pine Lake Weekend showing three example members with Edit, View, and No access selected](./docs/screenshots/permissions-en.jpg)
+![Page permissions for Pine Lake Weekend showing three example members with Can edit, Can view, and No access selected](./docs/screenshots/permissions-en.jpg)
 
-Members need a fresh invitation, fingerprint check, and page grants after switching devices, signing out, or reaching the end of a 30-day session. Reusing a nickname grants no previous permissions. Remove unused devices under **团队与设备**.
+Members need a fresh invitation, fingerprint check, and page grants after switching devices, signing out, or reaching the end of a 30-day session. Reusing a nickname grants no previous permissions. Remove unused devices under **Team and devices**.
 
 ### 3. Optional backups and admin sign-in
 
@@ -104,7 +110,7 @@ If upgrading from the original workspace-wide encryption format, sync all device
 
 ## Import from Notion
 
-[Export your Notion pages or workspace](https://www.notion.com/help/export-your-content) as **Markdown & CSV** with subpages, images, and attachments. Keep the original ZIP. In the destination workspace, choose **导入文档** (Import documents) and drop in the ZIP. The browser parses it locally without access to your Notion account. Individual `.md`, `.markdown`, and `.csv` files also work.
+[Export your Notion pages or workspace](https://www.notion.com/help/export-your-content) as **Markdown & CSV** with subpages, images, and attachments. Keep the original ZIP. In the destination workspace, choose **Import documents** and drop in the ZIP. The browser parses it locally without access to your Notion account. Individual `.md`, `.markdown`, and `.csv` files also work.
 
 - Start with one folder containing images, tables, and child pages. The importer uses paths and Notion page IDs to reconstruct the hierarchy, common internal links, and local attachments. It handles nested Export or Part ZIPs. Multiple pages go into a new folder. Reimporting creates copies.
 - CSV data becomes editable tables. Database views, formulas, relations, comments, history, permissions, and some complex blocks do not transfer faithfully. External images are blocked by default. Review the import warnings and a sample of pages before moving the rest in batches. Share pages after review.
@@ -134,10 +140,10 @@ Read the code for [cryptography](./src/core/crypto.ts), [page keys and recovery]
 
 ## Backup and recovery
 
-**已同步 (Synced) means Cloudflare has received your updates. Check 上次归档 (Last archive) separately for GitHub.** WebSockets relay live changes. Pending changes normally persist in batches every 10 seconds. With backups configured, a write schedules an archive roughly 10 minutes later. The Worker checks that the repository is still private before each upload. Failed batches stay queued for retry.
+**Synced** means Cloudflare has received your updates. Check **Last archive** separately for GitHub. WebSockets relay live changes. Pending changes normally persist in batches every 10 seconds. With backups configured, a write schedules an archive roughly 10 minutes later. The Worker checks that the repository is still private before each upload. Failed batches stay queued for retry.
 
-1. Edit a sample page. Under **共享 → 团队与设备**, click **立即归档** (Archive now) or wait for a scheduled backup and refresh the status. Verify the timestamp and look for `foldmark/<key-version>/*.enc` in the data repository. Keep the full directory. A single recent file usually contains only part of the history.
-2. Download the **entire private data repository as a ZIP**. In a separate, trusted local workspace, choose **导入文档 → 从加密 GitHub 归档恢复** (Import documents → Restore encrypted GitHub archive). Enter the matching recovery code and select the ZIP. The browser decrypts it and imports Markdown copies and attachments. Check titles, nested pages, and images.
+1. Edit a sample page. Under **Share → Team and devices**, click **Archive now** or wait for a scheduled backup and refresh the status. Verify the timestamp and look for `foldmark/<key-version>/*.enc` in the data repository. Keep the full directory. A single recent file usually contains only part of the history.
+2. Download the **entire private data repository as a ZIP**. In a separate, trusted local workspace, choose **Import documents → Restore encrypted GitHub archive**. Enter the matching recovery code and select the ZIP. The browser decrypts it and imports Markdown copies and attachments. Check titles, nested pages, and images.
 3. Restoring leaves the original workspace intact. Trash, edit history, and device permissions are excluded. Import size limits still apply. If all admin devices are lost, prepare a fresh deployment, restore the content from backup, and invite members again.
 
 > **The recovery code can decrypt the entire team archive for its key version.** Keep it offline, separate from the repository. Never paste it into issues, chats, or notes. Save a new code after workspace key rotation and keep earlier codes. If all approved admin devices and recovery codes are lost, the service cannot decrypt your data for you.

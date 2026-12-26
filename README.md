@@ -2,7 +2,7 @@
 
 **简体中文** · [English](./README.en.md)　|　[本机试用](#本机试用) · [部署云端协作](#部署云端协作) · [从 Notion 迁移](#从-notion-迁移) · [安全与隐私](#安全与隐私) · [备份与恢复](#备份与恢复)
 
-**给小团队的开源 Markdown 知识库。** 在浏览器里写多级文档、实时合编同一页，按页决定谁能看、谁能改。可以只在本机使用，也可以部署到自己的 Cloudflare 账户，把加密备份放进独立的 GitHub 私有仓库。
+**叠页是一款可免费部署的私人或团队笔记网站，开源软件永久免费。** 个人可以在浏览器里整理多级 Markdown 笔记，团队可以实时合写同一页，按页决定谁能看、谁能改。无需购买服务器，在 Cloudflare 免费额度内就能长期运行，还可将加密备份自动归档到独立的 GitHub 私有仓库。
 
 ![叠页工作区，左侧展开多级页面，右侧是带山湖封面、集合提示和待办清单的松湖周末露营计划](./docs/screenshots/workspace-zh.jpg)
 
@@ -27,6 +27,8 @@
 ## 本机试用
 
 需要 Git、Node.js 22.19+ 和 npm。使用支持 Web Crypto 和 IndexedDB 的现代浏览器。
+
+**界面语言**默认跟随浏览器。浏览器首选语言为中文时显示简体中文，其他语言显示英文。在登录页的地球图标旁或「工作空间设置 → 界面语言」中选择「简体中文」「English」或「跟随浏览器」。切换立即生效，仅在当前浏览器记住选择。已有笔记和工作空间名称保持原样。
 
 ```sh
 git clone https://github.com/yaooort/foldmark.git
@@ -63,7 +65,11 @@ npx wrangler deploy --secrets-file .local/deploy.json
 - [初始化脚本](./scripts/init.mjs) 在 `.local/管理员登录码.txt` 生成随机登录码，在 `.local/deploy.json` 保存 `OWNER_ID`、`SESSION_SECRET` 和登录码摘要 `ADMIN_HASH`。目录已加入 Git 忽略列表。把两份文件放入安全存储，不要上传到任何仓库。脚本拒绝覆盖已有文件。
 - 打开 Wrangler 输出的 HTTPS 地址，用管理员登录码登录，选择「创建加密团队空间」。在「共享 → 团队与设备 → 显示恢复码」**离线保存恢复码**，建议另外授权一台受信任的管理员设备。登录码验证身份，恢复码解密备份，两者不能互相替代。
 
-支持从 Cloudflare 免费计划起步。实际费用取决于请求、连接、存储和账户总用量，参见 [Workers 定价](https://developers.cloudflare.com/workers/platform/pricing/) 与 [Durable Objects 定价](https://developers.cloudflare.com/durable-objects/platform/pricing/)。
+**免费部署的条件**
+
+本版本按 [MIT 协议](./LICENSE) 开源，永久免费，没有试用期限、订阅费或按成员收费。本机模式无需云服务。在线部署可以使用 [Cloudflare Workers 免费计划](https://developers.cloudflare.com/workers/platform/pricing/)和 [SQLite 版 Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/)，通过自带的 `workers.dev` 地址访问。需要异地归档时，可另建 [GitHub Free 私有仓库](https://docs.github.com/en/get-started/learning-about-github/githubs-plans)。
+
+在各平台免费额度内，托管和归档费用可以长期为零。第三方套餐和价格可能调整。超额后部分操作可能暂停，直至额度重置或你选择付费升级。
 
 ### 2. 邀请同事并分享一页
 

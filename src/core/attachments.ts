@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { imageType } from './book'
 
 const imageExtensions: Record<string, string> = {
@@ -16,7 +17,7 @@ export async function readAttachments(files: File[]) {
     files.map(async (f) => {
       if (!f.size) throw Error('文件为空，无法插入')
       const ext = imageExtensions[f.type.toLowerCase()]
-      let name = f.name || '粘贴的图片'
+      let name = f.name || t('pastedImage')
       if (ext && !imageType(name)) name += '.' + ext
       return { name, bytes: new Uint8Array(await f.arrayBuffer()), image: imageType(name) }
     }),

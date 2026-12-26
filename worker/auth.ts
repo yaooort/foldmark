@@ -1,3 +1,4 @@
+import { signInErrors } from '../src/i18n/signIn'
 import type { Workspace } from './index'
 
 export interface Env {
@@ -147,6 +148,12 @@ export async function oauth(r: Request, e: Env, url: URL) {
     headers.append('Set-Cookie', buildCookie('__Host-fm-state', state + '.' + verifier, 600))
     return new Response(null, { status: 302, headers })
   }
+  // Keep API failures as JSON. Browser navigations return to the localized sign-in screen.
+  function signInError(reason: keyof typeof signInErrors, status: number) {
+    if (!r.headers.get('Accept')?.includes('text/html')) return fail(signInErrors[reason][0], status)
+    headers.set('Location', '/?cloud=1#sign-in-' + reason)
+    return new Response(null, { status: 303, headers })
+  }
   const [state, verifier] = (cookie(r, '__Host-fm-state') || '').split('.')
   const code = url.searchParams.get('code')
   if (
@@ -155,7 +162,7 @@ export async function oauth(r: Request, e: Env, url: URL) {
     !code ||
     state !== url.searchParams.get('state')
   )
-    return fail('登录过期，请返回首页重试', 403)
+    return signInError('expired', 403)
   const res = await fetch(exchange, {
     method: 'POST',
     headers: { Accept: 'application/json' },
@@ -169,26 +176,25 @@ export async function oauth(r: Request, e: Env, url: URL) {
     }),
   })
   const token = (await res.json<{ access_token?: string }>()).access_token
-  if (!res.ok || !token) return fail('登录未成功', 401)
+  if (!res.ok || !token) return signInError('failed', 401)
   const who = await fetch(
     google ? 'https://openidconnect.googleapis.com/v1/userinfo' : 'https://api.github.com/user',
     { headers: { 'User-Agent': 'Foldmark', Authorization: 'Bearer ' + token } },
   )
-  if (!who.ok) return fail('身份验证失败', 401)
+  if (!who.ok) return signInError('identity', 401)
   let uid: string, login: string
   if (google) {
     const user = await who.json<{ sub?: string; email?: string; email_verified?: boolean }>()
-    if (!user.sub || !user.email || user.email_verified !== true)
-      return fail('需要已验证的 Google 邮箱', 403)
+    if (!user.sub || !user.email || user.email_verified !== true) return signInError('unverified', 403)
     login = user.email.toLowerCase()
     const admin = login.endsWith('@gmail.com') && e.GOOGLE_OWNER_EMAIL?.trim().toLowerCase() === login
-    if (!admin) return fail('仅限管理员使用 Google 登录。成员请使用邀请链接。', 403)
+    if (!admin) return signInError('googleAdmin', 403)
     uid = e.OWNER_ID!
   } else {
     const user = await who.json<{ id: number; login: string }>()
     uid = String(user.id)
     login = user.login
-    if (uid !== e.OWNER_ID) return fail('仅限管理员使用 GitHub 登录。成员请使用邀请链接。', 403)
+    if (uid !== e.OWNER_ID) return signInError('githubAdmin', 403)
   }
   const session = await sign(e, { uid, login, exp: Date.now() + 86400000 * 7 })
   headers.append('Set-Cookie', buildCookie('__Host-fm', session, 604800))

@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { device, getOrCreate, pref, setPref } from './storage'
 import { newDevice, newKey, wrap, unwrap, seal, open, importKey } from './crypto'
 import { uuid, Book, seed } from './book'
@@ -115,7 +116,7 @@ export class Cloud {
   async init() {
     const b = new Book()
     seed(b)
-    b.settings.set('name', '团队工作空间')
+    b.settings.set('name', t('teamWorkspace'))
     try {
       await installLibrary(this, b, 0, [
         {

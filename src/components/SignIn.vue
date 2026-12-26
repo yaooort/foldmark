@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t, language, errorText } from '../i18n'
+import { signInErrors } from '../i18n/signIn'
 import { ref } from 'vue'
 import {
   ArrowRight,
@@ -10,6 +12,7 @@ import {
   EyeOff,
   LoaderCircle,
 } from '@lucide/vue'
+import LanguagePicker from './LanguagePicker.vue'
 import Cover from './Cover.vue'
 import { api, type Session } from '../core/cloud'
 
@@ -19,6 +22,12 @@ const error = ref(''),
   busy = ref(false),
   reveal = ref(false),
   help = ref(false)
+if (location.hash.startsWith('#sign-in-')) {
+  const reason = location.hash.slice('#sign-in-'.length)
+  if (Object.hasOwn(signInErrors, reason))
+    error.value = signInErrors[reason as keyof typeof signInErrors][0]
+  history.replaceState(null, '', location.pathname + location.search)
+}
 async function login() {
   if (!code.value.trim() || busy.value) return
   busy.value = true
@@ -35,23 +44,24 @@ async function login() {
 <template>
   <section class="entry">
     <div class="entrance">
-      <div class="wordmark">
-        <img src="/mark.svg" alt="" width="36" height="36" />Foldmark <span>叠页</span>
+      <div class="entry-header">
+        <div class="wordmark">
+          <img src="/mark.svg" alt="" width="36" height="36" />Foldmark
+          <span v-if="language === 'zh'">{{ t('appName') }}</span>
+        </div>
+        <LanguagePicker compact />
       </div>
       <div class="gate">
-        <h1>{{ invitation ? '加入团队' : '欢迎回来' }}</h1>
+        <h1>{{ invitation ? t('join') : t('welcome') }}</h1>
         <p>
-          {{
-            invitation
-              ? '接受邀请后，请联系管理员核对这台设备。'
-              : '此空间仅限邀请加入。成员请使用管理员发来的专属邀请链接。'
-          }}
+          {{ invitation ? t('verifyInvite') : t('invitationOnly') }}
         </p>
         <a v-if="session.google && !invitation" href="/api/google/login" class="entry-link google"
-          ><b>G</b>管理员使用 Google 登录</a
+          ><b>G</b>{{ t('google') }}</a
         >
+        <p v-if="error" class="danger" role="alert">{{ errorText(error) }}</p>
         <form v-if="session.codes" @submit.prevent="login">
-          <label for="access-code">{{ invitation ? '团队邀请码' : '登录码' }}</label>
+          <label for="access-code">{{ invitation ? t('inviteCode') : t('loginCode') }}</label>
           <div class="pass">
             <KeyRound :size="18" /><input
               id="access-code"
@@ -59,35 +69,33 @@ async function login() {
               autocomplete="off"
               maxlength="2048"
               v-model="code"
-              placeholder="输入管理员登录码或邀请码"
+              :placeholder="t('enterCode')"
               @input="error = ''"
             />
             <button
               type="button"
-              :aria-label="reveal ? '隐藏登录码' : '显示登录码'"
+              :aria-label="reveal ? t('hideCode') : t('showCode')"
               @click="reveal = !reveal"
             >
               <EyeOff v-if="reveal" /><Eye v-else />
             </button>
           </div>
-          <p v-if="error" class="danger" role="alert">{{ error }}</p>
           <button class="enter-team" :disabled="busy || !code.trim()">
-            {{ invitation ? '接受邀请' : '进入工作空间' }}
+            {{ invitation ? t('accept') : t('enter') }}
             <LoaderCircle v-if="busy" class="spin" /><ArrowRight v-else />
           </button>
         </form>
         <a v-if="session.oauth && !invitation" href="/api/login" class="entry-link"
-          >管理员使用 GitHub 登录<ArrowRight :size="17"
+          >{{ t('github') }}<ArrowRight :size="17"
         /></a>
         <div v-if="help" class="entry-help">
-          邀请链接 24
-          小时内有效，仅可使用一次。新设备须由管理员核对指纹并授权。本机空间只使用此浏览器的存储。
-          <a class="entry-link" href="/?local=1"><Laptop :size="18" />打开本机工作空间</a>
+          {{ t('signInHint') }}
+          <a class="entry-link" href="/?local=1"><Laptop :size="18" />{{ t('openLocal') }}</a>
         </div>
       </div>
       <div class="foot">
-        <span><ShieldCheck :size="16" />端到端加密</span
-        ><button @click="help = !help" :aria-expanded="help"><CircleHelp />登录帮助</button>
+        <span><ShieldCheck :size="16" />{{ t('encrypted') }}</span
+        ><button @click="help = !help" :aria-expanded="help"><CircleHelp />{{ t('signInHelp') }}</button>
       </div>
     </div>
     <div class="scenic"><Cover theme="lake" /></div>
@@ -118,6 +126,12 @@ async function login() {
   height: 100%;
   position: absolute;
   inset: 0;
+}
+.entry-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 .wordmark,
 .foot,
@@ -270,11 +284,14 @@ async function login() {
     min-height: auto;
     padding: 28px clamp(23px, 7vw, 55px) 22px;
   }
-  .wordmark {
+  .entry-header {
     position: absolute;
+    right: 6vw;
     top: 22px;
     left: 6vw;
     z-index: 1;
+  }
+  .wordmark {
     font-size: 21px;
     padding: 6px 11px 6px 7px;
     background: #fffdf2ed;
@@ -304,6 +321,18 @@ async function login() {
   .foot {
     width: min(100%, 368px);
     align-self: center;
+  }
+}
+@media (max-width: 425px) {
+  .wordmark span {
+    display: none;
+  }
+  .wordmark {
+    font-size: 18px;
+    gap: 6px;
+  }
+  .foot {
+    flex-wrap: wrap;
   }
 }
 </style>

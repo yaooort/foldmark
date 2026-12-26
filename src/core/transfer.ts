@@ -1,3 +1,4 @@
+import { t, locale } from '../i18n'
 import * as Y from 'yjs'
 import { gzipSync, Unzip, UnzipInflate, zipSync, strFromU8, strToU8 } from 'fflate'
 import Papa from 'papaparse'
@@ -31,7 +32,7 @@ const safe = (s: string) =>
     .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-')
     .replace(/^\.+|\.+$/g, '')
     .trim()
-    .slice(0, 110) || '未命名'
+    .slice(0, 110) || t('untitled')
 
 export function unpack(bytes: Uint8Array, max = 96 * MB) {
   const files = new Map<string, Uint8Array>()
@@ -114,7 +115,7 @@ export function importFiles(book: Book, files: Map<string, Uint8Array>, parent =
       }
     }
     const d = {
-      title: (title ? title[1] : clean(stem(base(path)))).trim() || '未命名',
+      title: (title ? title[1] : clean(stem(base(path)))).trim() || t('untitled'),
       id: uuid(),
       body,
       icon: csv ? '📊' : '',
@@ -132,7 +133,7 @@ export function importFiles(book: Book, files: Map<string, Uint8Array>, parent =
   if (group)
     list.push({
       id: root,
-      title: 'Notion 导入 · ' + new Date().toLocaleDateString('zh-CN'),
+      title: t('notionTitle', { date: new Date().toLocaleDateString(locale.value) }),
       icon: '📦',
       body: '',
       parent,

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, onBeforeUnmount, nextTick } from 'vue'
+import { t, language, displayLogin } from '../i18n'
+import { computed, ref, watch, onBeforeUnmount, nextTick } from 'vue'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import { BubbleMenu } from '@tiptap/vue-3/menus'
 import DragHandle from '@tiptap/extension-drag-handle-vue-3'
@@ -55,27 +56,31 @@ let from = 0,
   handlePos = 0
 const link = ref(''),
   linking = ref(false)
-const commands = [
-  ['正文', 'text', Text],
-  ['一级标题', 'h1', Heading1],
-  ['二级标题', 'h2', Heading2],
-  ['三级标题', 'h3', Heading3],
-  ['待办清单', 'todo', ListChecks],
-  ['无序列表', 'list', List],
-  ['有序列表', 'ordered', ListOrdered],
-  ['引用', 'quote', Quote],
-  ['代码块', 'code', SquareCode],
-  ['分割线', 'line', Minus],
-  ['表格', 'table', Table2],
-  ['图片', 'image', ImagePlus],
-  ['附件', 'file', Paperclip],
-  ['子页面', 'page', FilePlus2],
-] as const
+const commands = computed(
+  () =>
+    [
+      [t('text'), 'text', Text],
+      [t('h1'), 'h1', Heading1],
+      [t('h2'), 'h2', Heading2],
+      [t('h3'), 'h3', Heading3],
+      [t('taskList'), 'todo', ListChecks],
+      [t('bullets'), 'list', List],
+      [t('numbered'), 'ordered', ListOrdered],
+      [t('quote'), 'quote', Quote],
+      [t('codeBlock'), 'code', SquareCode],
+      [t('divider'), 'line', Minus],
+      [t('table'), 'table', Table2],
+      [t('image'), 'image', ImagePlus],
+      [t('file'), 'file', Paperclip],
+      [t('child'), 'page', FilePlus2],
+    ] as const,
+)
 const shown = computed(() =>
-  commands.filter(
+  commands.value.filter(
     (c) =>
       (c[1] !== 'page' || space.canWrite) &&
-      (c[0].includes(query.value) || c[1].includes(query.value.toLowerCase())),
+      (c[0].toLowerCase().includes(query.value.toLowerCase()) ||
+        c[1].includes(query.value.toLowerCase())),
   ),
 )
 const close = () => {
@@ -205,7 +210,7 @@ function plus() {
 function applyLink() {
   const url = link.value.trim()
   if (url && !/^(https?:\/\/|mailto:|#)/i.test(url)) {
-    emit('message', '请使用 https://、mailto: 或站内链接')
+    emit('message', t('linkHint'))
     return
   }
   const chain = editor.value?.chain().focus().extendMarkRange('link')
@@ -218,15 +223,19 @@ const editor = useEditor({
   extensions: [
     ...extensions((src) => book.url(src)),
     Collaboration.configure({ fragment: book.fragment(id) }),
-    CollaborationCaret.configure({ provider: space, user: { name: props.name, color: userColor } }),
+    CollaborationCaret.configure({
+      provider: space,
+      user: { name: props.name, color: userColor },
+      render: (user) => CollaborationCaret.options.render({ ...user, name: displayLogin(user.name) }),
+    }),
     Placeholder.configure({
-      placeholder: '输入「/」选择内容类型，或直接开始写作…',
+      placeholder: () => t('editorHint'),
       showOnlyCurrent: true,
     }),
   ],
   editable: editable.value,
   editorProps: {
-    attributes: { role: 'textbox', 'aria-label': '页面正文', spellcheck: 'false' },
+    attributes: () => ({ role: 'textbox', 'aria-label': t('pageBody'), spellcheck: 'false' }),
     handlePaste: (_, e) => {
       const files = Array.from(e.clipboardData?.files ?? [])
       if (!files.length) return false
@@ -243,7 +252,7 @@ const editor = useEditor({
         const f = book.files.get(href.slice(7))
         if (f) download(f.name, f.bytes)
       } else if (/^https?:\/\/|^mailto:/i.test(href)) window.open(href, '_blank', 'noopener,noreferrer')
-      else emit('message', '无法打开该链接')
+      else emit('message', t('badLink'))
       return true
     },
     handleKeyDown: (_, e) => {
@@ -288,6 +297,12 @@ const editor = useEditor({
     if (term && !e.isActive('codeBlock')) openMenu($from.pos - term[1].length - 1, $from.pos, term[1])
     else close()
   },
+})
+// Refresh editor decorations without remounting or modifying the shared document.
+watch(language, () => {
+  selected.value = 0
+  const view = editor.value?.view
+  if (view) view.updateState(view.state)
 })
 function outline() {
   const result: { title: string; level: number; pos: number }[] = []
@@ -334,7 +349,8 @@ onBeforeUnmount(() => {
       "
     >
       <div class="block-handle">
-        <button title="在下方插入" @mousedown.prevent.stop @click="plus"><Plus :size="17" /></button
+        <button :title="t('insertBelow')" @mousedown.prevent.stop @click="plus">
+          <Plus :size="17" /></button
         ><GripVertical :size="16" />
       </div>
     </DragHandle>
@@ -342,42 +358,42 @@ onBeforeUnmount(() => {
       <div class="bubble shadow">
         <template v-if="!linking">
           <button
-            title="加粗"
+            :title="t('bold')"
             :class="{ active: editor.isActive('bold') }"
             @click="editor.chain().focus().toggleBold().run()"
           >
             <Bold />
           </button>
           <button
-            title="斜体"
+            :title="t('italic')"
             :class="{ active: editor.isActive('italic') }"
             @click="editor.chain().focus().toggleItalic().run()"
           >
             <Italic />
           </button>
           <button
-            title="下划线"
+            :title="t('underline')"
             :class="{ active: editor.isActive('underline') }"
             @click="editor.chain().focus().toggleUnderline().run()"
           >
             <Underline />
           </button>
           <button
-            title="删除线"
+            :title="t('strike')"
             :class="{ active: editor.isActive('strike') }"
             @click="editor.chain().focus().toggleStrike().run()"
           >
             <Strikethrough />
           </button>
           <button
-            title="行内代码"
+            :title="t('inlineCode')"
             :class="{ active: editor.isActive('code') }"
             @click="editor.chain().focus().toggleCode().run()"
           >
             <Code2 />
           </button>
           <button
-            title="链接"
+            :title="t('link')"
             @click="
               () => {
                 link = editor?.getAttributes('link').href || ''
@@ -393,17 +409,26 @@ onBeforeUnmount(() => {
             v-model="link"
             placeholder="https://"
             @keydown.enter="applyLink"
-            @keydown.esc="linking = false" /><button title="应用" @click="applyLink"><Check /></button
-          ><button title="取消" @click="linking = false"><X /></button
+            @keydown.esc="linking = false" /><button :title="t('apply')" @click="applyLink">
+            <Check /></button
+          ><button :title="t('cancel')" @click="linking = false"><X /></button
         ></template>
       </div>
     </BubbleMenu>
     <div v-if="editor.isActive('table') && editable" class="table-tools shadow">
-      <button @click="editor.chain().focus().addRowAfter().run()">＋ 行</button
-      ><button @click="editor.chain().focus().addColumnAfter().run()">＋ 列</button>
-      <button @click="editor.chain().focus().deleteRow().run()">删行</button
-      ><button @click="editor.chain().focus().deleteColumn().run()">删列</button>
-      <button title="删除表格" @click="editor.chain().focus().deleteTable().run()"><Trash2 /></button>
+      <button @click="editor.chain().focus().addRowAfter().run()">{{ t('addRow') }}</button><button
+        @click="editor.chain().focus().addColumnAfter().run()"
+      >
+        {{ t('addColumn') }}
+      </button>
+      <button @click="editor.chain().focus().deleteRow().run()">{{ t('deleteRow') }}</button><button
+        @click="editor.chain().focus().deleteColumn().run()"
+      >
+        {{ t('deleteColumn') }}
+      </button>
+      <button :title="t('deleteTable')" @click="editor.chain().focus().deleteTable().run()">
+        <Trash2 />
+      </button>
     </div>
     <EditorContent :editor="editor" />
     <Teleport to="body">
@@ -414,7 +439,7 @@ onBeforeUnmount(() => {
         :style="{ top: pos.top + 'px', left: pos.left + 'px' }"
         @mousedown.prevent
       >
-        <small>基础内容</small>
+        <small>{{ t('blocks') }}</small>
         <button
           v-for="(c, i) in shown"
           :key="c[1]"
@@ -424,7 +449,7 @@ onBeforeUnmount(() => {
         >
           <component :is="c[2]" />{{ c[0] }}<kbd>/{{ c[1] }}</kbd>
         </button>
-        <small v-if="!shown.length">没有匹配的命令</small>
+        <small v-if="!shown.length">{{ t('noCommands') }}</small>
       </div>
     </Teleport>
   </div>

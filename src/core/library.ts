@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import * as Y from 'yjs'
 import { Book, type Draft, type Page, isolate, uuid } from './book'
 import { newKey, newVault, open, seal, unlockVault, unwrap, wrap } from './crypto'
@@ -147,7 +148,7 @@ export async function installLibrary(
     if (m.role === 'owner' && m.id !== remove) keys[m.id] = await wrap(root, m.pub, m.id)
   if (!keys[cloud.dev.id]) throw Error('请使用已授权的管理员设备')
   const meta = new Book()
-  meta.settings.set('name', source.settings.get('name') || '团队工作空间')
+  meta.settings.set('name', source.settings.get('name') || t('teamWorkspace'))
   const pages = [
     (await encryptPage(next, pub, settingsId, meta, [], [], heads?.get(settingsId))).snapshot,
   ]

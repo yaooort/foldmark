@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t, locale, language, displayLogin, errorText } from '../i18n'
 import { ref, onMounted, computed } from 'vue'
 import {
   LockKeyhole,
@@ -59,11 +60,11 @@ async function applyPermissions() {
   }
   await team.share(props.pageId, grants, status.value)
   await reload()
-  emit('message', '已更新此页权限并更换页面密钥')
+  emit('message', t('permissionsSaved'))
 }
 function switchTab(next: boolean) {
   if (busy.value) return
-  if (next && changed.value && !confirm('放弃未保存的页面权限？')) return
+  if (next && changed.value && !confirm(t('discardPermissions'))) return
   teamTab.value = next
   recovery.value = ''
   error.value = ''
@@ -114,10 +115,10 @@ async function revoke(peer: Member) {
   if (
     !confirm(
       peer.role === 'pending'
-        ? '拒绝此设备申请？'
+        ? t('denyDevice')
         : peer.role === 'owner'
-          ? '移除此管理员设备并更换全部密钥？请先让团队同步，完成后重新保存恢复码。'
-          : '移除此设备并更换它能访问的页面密钥？已下载的内容仍可被读取。',
+          ? t('removeAdmin')
+          : t('removeMember'),
     )
   )
     return
@@ -134,12 +135,7 @@ async function approve() {
   await reload()
 }
 async function logout() {
-  if (
-    cloud.value &&
-    !cloud.value.user.owner &&
-    !confirm('退出后需要管理员重新邀请和授权。确认退出登录？')
-  )
-    return
+  if (cloud.value && !cloud.value.user.owner && !confirm(t('confirmLogout'))) return
   await props.space.sync()
   const res = await fetch('/api/logout', { method: 'POST' })
   if (!res.ok) throw Error('无法退出登录')
@@ -155,28 +151,28 @@ function finishBackup() {
   <section class="sharing">
     <div v-if="team && pageId" class="sharing-tabs">
       <button :class="{ selected: !teamTab }" :aria-pressed="!teamTab" @click="switchTab(false)">
-        <FileLock2 />页面权限
+        <FileLock2 />{{ t('permissions') }}
       </button>
       <button :class="{ selected: teamTab }" :aria-pressed="teamTab" @click="switchTab(true)">
-        <Users />团队与设备
+        <Users />{{ t('team') }}
       </button>
     </div>
-    <h2 v-else>共享工作空间</h2>
+    <h2 v-else>{{ t('shareWorkspace') }}</h2>
     <template v-if="team && !teamTab">
       <div class="page-label">
         <span>{{ page?.icon || '📄' }}</span>
-        <strong class="truncate">{{ page?.title || '未命名' }}</strong>
-        <button class="icon" title="刷新页面权限" :disabled="busy" @click="run(reload)">
+        <strong class="truncate">{{ page?.title || t('untitled') }}</strong>
+        <button class="icon" :title="t('refreshPermissions')" :disabled="busy" @click="run(reload)">
           <RefreshCw />
         </button>
       </div>
-      <div class="notice">
-        <LockKeyhole />此页独立加密。只有管理员和获准成员能访问，子页面需单独分享。
-      </div>
+      <div class="notice"><LockKeyhole />{{ t('permissionHint') }}</div>
       <template v-if="cloud?.role === 'owner'">
         <div class="access-row">
-          <span class="access-avatar">我</span><strong class="truncate">你 · 管理员</strong
-          ><small>完全访问</small>
+          <span class="access-avatar">{{ t('me') }}</span><strong class="truncate">{{
+            t('youAdmin')
+          }}</strong
+          ><small>{{ t('fullAccess') }}</small>
         </div>
         <div class="access-row" v-for="person in members" :key="person.id">
           <span class="access-avatar">{{ person.login.slice(0, 1) }}</span>
@@ -186,22 +182,24 @@ function finishBackup() {
           <select
             :disabled="busy"
             v-model="choice[person.id]"
-            :aria-label="person.login + ' 的页面权限'"
+            :aria-label="t('memberAccess', { name: person.login })"
           >
-            <option value="none">不可访问</option>
-            <option value="viewer">可查看</option>
-            <option value="editor">可编辑</option>
+            <option value="none">{{ t('none') }}</option>
+            <option value="viewer">{{ t('view') }}</option>
+            <option value="editor">{{ t('edit') }}</option>
           </select>
         </div>
-        <button class="invite-person" @click="switchTab(true)"><UserPlus />邀请成员或核对设备</button>
-        <p v-if="changed">保存时会更换本页密钥。已下载的内容无法收回，请先让协作者同步修改。</p>
+        <button class="invite-person" @click="switchTab(true)">
+          <UserPlus />{{ t('inviteVerify') }}
+        </button>
+        <p v-if="changed">{{ t('rotateHint') }}</p>
       </template>
       <p v-else>
-        你对此页拥有{{ team.canEdit(pageId) ? '编辑' : '查看' }}权限。需要调整时请联系管理员。
+        {{ team.canEdit(pageId) ? t('canEdit') : t('canView') }}
       </p>
       <div class="pair">
         <button class="button" :disabled="busy" @click="run(() => copy(url + '#page-' + pageId))">
-          <Check v-if="copied" /><Link2 v-else />{{ copied ? '已复制' : '复制页面链接' }}
+          <Check v-if="copied" /><Link2 v-else />{{ copied ? t('copied') : t('copyLink') }}
         </button>
         <button
           v-if="cloud?.role === 'owner' && members.length"
@@ -209,130 +207,151 @@ function finishBackup() {
           :disabled="busy || !changed"
           @click="run(applyPermissions)"
         >
-          保存权限
+          {{ t('savePermissions') }}
         </button>
       </div>
-      <small>链接仅用于定位页面，转发不会授予权限。</small>
+      <small>{{ t('linkAccess') }}</small>
     </template>
     <template v-else-if="!space.cloud">
-      <div class="notice"><LockKeyhole />当前文档仅保存在本机浏览器，未上传至云端。</div>
+      <div class="notice"><LockKeyhole />{{ t('localOnly') }}</div>
       <template v-if="session.mode === 'local'">
-        <p>此站点运行在本地模式。部署协作服务并配置登录后，可邀请成员一起编辑。</p>
+        <p>{{ t('localMode') }}</p>
         <div class="pair">
           <a
             class="button primary"
-            href="https://github.com/yaooort/foldmark#部署云端协作"
+            :href="
+              language === 'zh'
+                ? 'https://github.com/yaooort/foldmark#部署云端协作'
+                : 'https://github.com/yaooort/foldmark/blob/main/README.en.md#deploy-a-team-workspace'
+            "
             target="_blank"
             rel="noreferrer"
-            >查看配置说明 <ArrowUpRight /></a
-          ><button class="button" @click="emit('close')">知道了</button>
+            >{{ t('setup') }} <ArrowUpRight /></a
+          ><button class="button" @click="emit('close')">{{ t('ok') }}</button>
         </div>
       </template>
-      <a v-else-if="!session.user" class="button primary" href="/?cloud=1"><LogIn />登录团队空间</a>
+      <a v-else-if="!session.user" class="button primary" href="/?cloud=1"
+        ><LogIn />{{ t('teamLogin') }}</a
+      >
       <template v-else-if="waiting">
         <div v-if="waiting.user.owner && !waiting.epoch">
-          <p>已验证管理员。新建独立的团队工作空间后，可以在团队空间中导入文档。本机笔记会保留在原处。</p>
+          <p>{{ t('adminVerified') }}</p>
           <button class="button primary" :disabled="busy" @click="run(activate)">
-            创建加密团队空间
+            {{ t('createTeam') }}
           </button>
         </div>
         <template v-else>
-          <p>已向管理员申请访问。请通过可信渠道核对以下设备指纹，再让管理员授权。</p>
+          <p>{{ t('awaiting') }}</p>
           <code class="fingerprint">{{ waiting.dev.id }}</code>
-          <button class="button" @click="run(activate)"><RefreshCw />检查授权</button>
+          <button class="button" @click="run(activate)"><RefreshCw />{{ t('checkApproval') }}</button>
         </template>
-        <button class="button" @click="run(logout)">退出登录</button>
+        <button class="button" @click="run(logout)">{{ t('logout') }}</button>
       </template>
-      <button v-else class="button primary" @click="run(activate)">进入团队工作空间</button>
+      <button v-else class="button primary" @click="run(activate)">{{ t('enterTeam') }}</button>
     </template>
     <template v-else-if="cloud">
       <div class="notice">
-        <ShieldCheck />端到端加密 · {{ cloud.user.login }}
+        <ShieldCheck />{{ t('encrypted') }} · {{ displayLogin(cloud.user.login) }}
         {{
           cloud.user.login === '管理员'
             ? ''
             : cloud.role === 'owner'
-              ? '· 管理员'
+              ? '· ' + t('admin')
               : cloud.role === 'viewer'
-                ? '· 成员'
-                : '· 可新建页面'
+                ? '· ' + t('member')
+                : '· ' + t('creator')
         }}
       </div>
       <template v-if="cloud.role === 'owner'">
-        <h3>邀请成员</h3>
-        <p>仅限邀请加入，每个链接限一台设备。核对指纹后，成员仍需在「页面权限」中逐篇授权。</p>
+        <h3>{{ t('invite') }}</h3>
+        <p>{{ t('inviteHint') }}</p>
         <template v-if="session.codes">
           <div class="copyline">
             <input
               v-model="nickname"
-              placeholder="成员昵称"
+              :placeholder="t('nickname')"
               maxlength="24"
               @input="inviteURL = ''"
               @keydown.enter="!busy && run(invite)"
             /><button class="button" :disabled="busy || !nickname.trim()" @click="run(invite)">
-              生成邀请链接
+              {{ t('inviteLink') }}
             </button>
           </div>
           <template v-if="inviteURL">
-            <p>链接 24 小时内有效，仅可使用一次。请私下发给该成员。</p>
+            <p>{{ t('singleUse') }}</p>
             <div class="copyline">
               <input readonly :value="inviteURL" /><button
                 class="button"
                 @click="run(() => copy(inviteURL))"
               >
-                <Check v-if="copied" /><Clipboard v-else />复制
+                <Check v-if="copied" /><Clipboard v-else />{{ t('copy') }}
               </button>
             </div>
           </template>
         </template>
         <div v-for="ticket of status?.invitations" :key="ticket.uid" class="member">
           <Users />{{ ticket.login }}
-          <small>{{ new Date(ticket.exp).toLocaleString() }} 到期</small>
+          <small>{{ t('expires', { date: new Date(ticket.exp).toLocaleString(locale) }) }}</small>
           <span class="spacer" />
           <button class="button danger" :disabled="busy" @click="run(() => cancelInvite(ticket.uid))">
-            取消邀请
+            {{ t('revokeInvite') }}
           </button>
         </div>
         <div class="line">
-          <h3>设备授权</h3>
-          <button class="icon" title="刷新" @click="run(reload)"><RefreshCw /></button>
+          <h3>{{ t('devices') }}</h3>
+          <button class="icon" :title="t('refresh')" @click="run(reload)"><RefreshCw /></button>
         </div>
         <div v-for="d of status?.members" :key="d.id" class="member">
-          <Users />{{ d.login }}
+          <Users />{{ displayLogin(d.login) }}
           <small
             >{{ d.id.slice(0, 10) }} ·
-            {{ { owner: '管理员', pending: '待授权', viewer: '成员', editor: '可新建' }[d.role] }}</small
+            {{
+              {
+                owner: t('admin'),
+                pending: t('awaitingApproval'),
+                viewer: t('member'),
+                editor: t('canCreate'),
+              }[d.role]
+            }}</small
           >
           <span class="spacer" />
-          <small v-if="d.id === cloud.dev.id">此设备</small>
+          <small v-if="d.id === cloud.dev.id">{{ t('thisDevice') }}</small>
           <template v-else>
-            <button v-if="d.role === 'pending'" class="button" @click="verifying = d">核对</button>
+            <button v-if="d.role === 'pending'" class="button" @click="verifying = d">
+              {{ t('verify') }}
+            </button>
             <button class="button danger" :disabled="busy" @click="run(() => revoke(d))">
-              {{ d.role === 'pending' ? '拒绝' : '移除' }}
+              {{ d.role === 'pending' ? t('reject') : t('remove') }}
             </button>
           </template>
         </div>
         <div v-if="verifying" class="verify">
-          <strong>核对 {{ verifying.login }} 的完整指纹</strong>
+          <strong>{{ t('verifyFingerprint', { name: displayLogin(verifying.login) }) }}</strong>
           <code class="fingerprint">{{ verifying.id }}</code>
           <div class="pair">
-            <select v-if="verifying.uid !== cloud.user.uid" v-model="role" aria-label="新建页面权限">
-              <option value="viewer">仅限获准页面</option>
-              <option value="editor">允许新建自己的页面</option>
+            <select
+              v-if="verifying.uid !== cloud.user.uid"
+              v-model="role"
+              :aria-label="t('createAccess')"
+            >
+              <option value="viewer">{{ t('grantedOnly') }}</option>
+              <option value="editor">{{ t('allowCreate') }}</option>
             </select>
-            <strong v-else>管理员设备，可访问全部页面</strong>
-            <button class="button primary" :disabled="busy" @click="run(approve)">核对一致，授权</button>
+            <strong v-else>{{ t('adminAccess') }}</strong>
+            <button class="button primary" :disabled="busy" @click="run(approve)">
+              {{ t('approve') }}
+            </button>
           </div>
         </div>
-        <h3>GitHub 私有仓库</h3>
+        <h3>{{ t('privateRepo') }}</h3>
         <p>
           {{
-            status?.error ||
+            errorText(status?.error) ||
             (status?.github
               ? status.archived
-                ? '上次归档 ' + new Date(status.archived).toLocaleString()
-                : '等待首次归档'
-              : '未配置私有仓库归档')
+                ? t('lastArchive', { date: new Date(status.archived).toLocaleString(locale) })
+                : t('waitingArchive')
+              : t('noArchive'))
           }}
         </p>
         <div class="pair">
@@ -348,7 +367,7 @@ function finishBackup() {
               })
             "
           >
-            立即归档
+            {{ t('archiveNow') }}
           </button>
           <button
             class="button"
@@ -358,18 +377,18 @@ function finishBackup() {
               })
             "
           >
-            {{ recovery ? '隐藏恢复码' : '显示恢复码' }}
+            {{ recovery ? t('hideRecovery') : t('showRecovery') }}
           </button>
         </div>
         <template v-if="recovery"
-          ><p class="danger">新版恢复码可解密全部页面，请离线保管。保留旧恢复码以读取旧版归档。</p>
+          ><p class="danger">{{ t('recoveryHint') }}</p>
           <code class="fingerprint">{{ recovery }}</code>
-          <button class="button" @click="finishBackup">已离线保存，隐藏恢复码</button></template
+          <button class="button" @click="finishBackup">{{ t('savedRecovery') }}</button></template
         >
       </template>
-      <p>本机指纹 {{ cloud.dev.id.slice(0, 16) }}</p>
-      <button class="button" @click="run(logout)">退出本机登录</button>
+      <p>{{ t('fingerprint') }} {{ cloud.dev.id.slice(0, 16) }}</p>
+      <button class="button" @click="run(logout)">{{ t('signOutHere') }}</button>
     </template>
-    <p class="danger" v-if="error">{{ error }}</p>
+    <p class="danger" v-if="error">{{ errorText(error) }}</p>
   </section>
 </template>

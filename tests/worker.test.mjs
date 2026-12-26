@@ -131,6 +131,12 @@ test('invite-only enrollment, two writers, reader permissions, archive round-tri
     const state = new URL(google.headers.get('location')).searchParams.get('state')
     const headers = { Cookie: google.headers.get('set-cookie').split(';')[0] }
     expect((await send('callback?code=test&state=' + state, { headers })).status).toBe(403)
+    const denied = await send('google/callback?code=test&state=' + state, {
+      headers: { ...headers, Accept: 'text/html' },
+    })
+    expect(denied.status).toBe(303)
+    expect(denied.headers.get('location')).toBe('/?cloud=1#sign-in-googleAdmin')
+    expect(denied.headers.get('set-cookie')).toBeNull()
     for (const result of [
       await github(2),
       await send('google/callback?code=test&state=' + state, { headers }),

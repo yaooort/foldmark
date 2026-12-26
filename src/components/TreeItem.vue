@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { computed } from 'vue'
 import { Plus, ChevronRight, Ellipsis, FileText, Dot } from '@lucide/vue'
 import type { Page } from '../core/book'
@@ -63,7 +64,7 @@ function reset() {
     :data-parent="node.parent"
   >
     <button
-      :aria-label="expanded.has(node.id) ? '收起子页面' : '展开子页面'"
+      :aria-label="expanded.has(node.id) ? t('collapse') : t('expand')"
       class="node-toggle"
       @click="actions.toggle(node.id)"
     >
@@ -84,14 +85,14 @@ function reset() {
     >
       <span class="tree-icon" v-if="node.icon">{{ node.icon }}</span><FileText v-else /><span
         class="truncate"
-        >{{ node.title || '未命名' }}</span
+        >{{ node.title || t('untitled') }}</span
       >
     </button>
     <div class="tree-actions">
-      <button aria-label="页面选项" @click="actions.menu(node.id, $event)"><Ellipsis /></button>
+      <button :aria-label="t('pageOptions')" @click="actions.menu(node.id, $event)"><Ellipsis /></button>
       <button
         v-if="canCreate && canWrite(node.id)"
-        aria-label="添加子页面"
+        :aria-label="t('addChild')"
         @click="actions.add(node.id)"
       >
         <Plus />
@@ -117,7 +118,7 @@ function reset() {
       :style="{ paddingLeft: 36 + depth * 17 + 'px' }"
       @click="actions.add(node.id)"
     >
-      <Plus />添加子页面
+      <Plus />{{ t('addChild') }}
     </button>
   </template>
 </template>

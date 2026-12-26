@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import * as Y from 'yjs'
 import { getSchema, type JSONContent } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
@@ -25,14 +26,17 @@ export function extensions(resolve: (src: string) => string = () => '') {
       },
     }),
     TaskList,
-    TaskItem.configure({ nested: true }),
+    TaskItem.configure({
+      nested: true,
+      a11y: { checkboxLabel: (node) => node.textContent || t('taskList') },
+    }),
     TableKit.configure({ table: { resizable: false } }),
     Image.extend({
       renderHTML({ HTMLAttributes: attrs }) {
         const src = resolve(String(attrs.src || ''))
         return src
           ? ['img', { src, alt: attrs.alt || '', title: attrs.title || '' }]
-          : ['span', { class: 'blocked-image' }, '▧ ' + (attrs.alt || '外部图片已阻止')]
+          : ['span', { class: 'blocked-image' }, '▧ ' + (attrs.alt || t('blockedImage'))]
       },
     }),
   ]
@@ -76,7 +80,7 @@ export class Book {
   duplicate(id: string) {
     const { title, cover, icon, parent } = this.get(id)!
     const next = this.create({
-      title: (title || '未命名') + ' 副本',
+      title: t('copyTitle', { title: title || t('untitled') }),
       cover,
       icon,
       parent,
@@ -216,49 +220,49 @@ export function seed(b: Book) {
     projects = 'projects',
     team = 'team'
   b.doc.transact(() => {
-    b.settings.set('name', '我的工作空间')
+    b.settings.set('name', t('myWorkspace'))
     b.create({
       id: start,
-      title: '欢迎使用叠页',
+      title: t('welcomeTitle'),
       icon: '👋',
       cover: 'mountain',
       order: 1,
-      body: '这是你的第一篇文档。点击任意位置开始写作，所有改动都会自动保存。\n\n> 💡  输入 **/** 唤出命令菜单，或选中文字调整格式。\n\n## 从这里开始\n\n- [x] 打开你的第一个工作空间\n- [ ] 新建一个页面，记录今天的灵感\n- [ ] 从 Notion 导入已有的文档\n\n## 探索工作空间\n\n[📒  我的笔记](#page-notes)　[🗂️  项目计划](#page-projects)　[📘  使用指南](#page-guide)',
+      body: t('welcomeBody'),
     })
     b.create({
       id: notes,
-      title: '我的笔记',
+      title: t('notesTitle'),
       icon: '📒',
       order: 2,
-      body: '## 随手记\n\n记下一个想法，或者把它变成一篇子页面。\n\n[💡 灵感收集](#page-ideas)',
+      body: t('notesBody'),
     })
     b.create({
       id: 'ideas',
       parent: notes,
-      title: '灵感收集',
+      title: t('ideasTitle'),
       icon: '💡',
-      body: '## 值得尝试的事\n\n- [ ] 做一个阅读清单\n- [ ] 整理旅行中的照片',
+      body: t('ideasBody'),
     })
     b.create({
       id: projects,
-      title: '项目计划',
+      title: t('projectsTitle'),
       icon: '🗂️',
       order: 3,
-      body: '## 本周目标\n\n| 任务 | 状态 |\n| --- | --- |\n| 整理文档 | 进行中 |\n| 团队评审 | 待开始 |',
+      body: t('projectsBody'),
     })
     b.create({
       id: team,
-      title: '会议纪要',
+      title: t('meetingTitle'),
       icon: '📝',
       order: 4,
-      body: '## 议题\n\n## 讨论摘要\n\n## 行动项\n\n- [ ] 整理下一步计划',
+      body: t('meetingBody'),
     })
     b.create({
       id: 'guide',
-      title: '使用指南',
+      title: t('guideTitle'),
       icon: '📘',
       order: 5,
-      body: '## 编辑与组织\n\n用 **/** 插入标题、清单、表格和代码。拖动左侧页面到另一页上可嵌套，拖到两页之间可调整顺序。\n\n## 从 Notion 搬家\n\n在 Notion 选择 Markdown 和 CSV 并包含子页面与附件。打开左下角的「导入」，选择导出的 ZIP 文件即可。\n\n## 隐私与备份\n\n本地工作空间保存在当前浏览器。清理网站数据前请先从右上角菜单导出文档。云端协作需要管理员配置服务，并核对设备指纹。',
+      body: t('guideBody'),
     })
   })
 }
