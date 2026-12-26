@@ -1,6 +1,6 @@
 # <img src="./public/mark.svg" width="36" height="36" alt=""> Foldmark
 
-[简体中文](./README.md) · **English**　|　[Try it locally](#try-it-locally) · [Deploy a team workspace](#deploy-a-team-workspace) · [Import from Notion](#import-from-notion) · [Security and privacy](#security-and-privacy) · [Backup and recovery](#backup-and-recovery)
+[简体中文](./README.md) · **English**　|　[Deploy with Codex](#deploy-with-codex) · [Try it locally](#try-it-locally) · [Deploy a team workspace](#deploy-a-team-workspace) · [Import from Notion](#import-from-notion) · [Security and privacy](#security-and-privacy) · [Backup and recovery](#backup-and-recovery)
 
 **Foldmark is a private notes website for individuals and teams. The open-source software is free forever and you can deploy it for free.** Organize nested Markdown pages, edit together in real time, and decide who can view or edit each page. Run it within Cloudflare’s free tier without renting a server. Optionally archive encrypted backups in a separate private GitHub repository.
 
@@ -23,6 +23,49 @@ Take a release meeting. The team can check off tasks together on the launch chec
 | A shared draft | Live cursors, simultaneous editing, and local changes that sync on reconnect |
 | Access to just one page | Single-use invitations, device fingerprint checks, and per-page view or edit access |
 | A team workspace without a server to maintain | One Cloudflare Worker with optional backups in a private GitHub repository |
+
+## Deploy with Codex
+
+Open Codex on your own computer with **terminal and browser access**. Copy the entire prompt below as written. The basic setup needs only a Cloudflare account. Codex installs, deploys and verifies the site. You handle sign-in, approvals and recovery codes.
+
+```text
+Use my local terminal and browser to deploy Foldmark to my Cloudflare Free account.
+Create a new private notes site for me or my team with an admin sign-in code,
+invite-only membership and per-page encryption. Carry out the deployment and verify it.
+Let me handle sign-ins, verification challenges, approvals and terms, then continue.
+Only the required tools should handle credentials. Never inspect, print, screenshot or
+commit them, or ask me to send them in chat.
+
+1. Check for Git, Node.js 22.19+ and npm. Install missing tools without replacing my
+   existing development environment. Clone the main branch of
+   https://github.com/yaooort/foldmark.git into a new, permanent local directory.
+   Read “Deploy a team workspace” in README.en.md, wrangler.jsonc and scripts/init.mjs.
+   Run npm ci, npm test and npm run build. Deploy only after they pass.
+2. Check npx wrangler whoami. If signed out, run npx wrangler login, open the authorization
+   page in the browser and check again. Ask me to choose if there are multiple accounts.
+   Use my existing workers.dev subdomain or guide me through setting one up in the dashboard.
+   Check the dashboard for a Worker named foldmark. If taken, append a random suffix
+   and check again. Only change name in the local wrangler.jsonc. Keep the SQLite
+   Durable Objects configuration. Preserve existing sites and domains. No paid services.
+3. Verify that Git ignores .local/. Run npm run init:team once for this new site, then run
+   npx wrangler deploy --secrets-file .local/deploy.json
+   If it fails, check remote state and fix the issue before retrying from the same
+   directory with the same configuration. Never regenerate or overwrite keys.
+4. Open the actual HTTPS URL and confirm the invite-only sign-in screen. Without cookies,
+   check that /api/session returns mode=cloud, inviteOnly=true and user=null, and that
+   /api/pages returns 401.
+5. Give me the full local path to .local/管理员登录码.txt. Let me enter the code in my
+   regular browser profile. Guide me through Create encrypted team workspace and check
+   for Synced. Let me privately open Share → Team and devices → Show recovery code,
+   save it offline and hide it before you resume. Never enroll a temporary browser
+   as the first admin device.
+
+Report the site URL, local directory, checks and remaining tasks. State separately
+whether the site is live and whether the encrypted workspace has been created.
+Remind me to store the two files in .local/ securely and separately from the recovery code.
+```
+
+To enable both optional services, append “Follow the optional setup instructions in README.en.md to create a separate private GitHub data repository and configure encrypted backups and Google admin sign-in. Let me enter credentials in the local setup form, then verify sign-in and the first archive.”
 
 ## Try it locally
 
